@@ -30,13 +30,20 @@ export const TEXT_VISUAL_HEIGHT_RATIO = 0.11667;
 export const YAML_TO_CSS_ROTATION_SIGN = 1;
 
 /**
- * Compact `type: image` group roots are shifted by +29 X / +248 Y when the
- * plugin loads a page (applyImageLayoutOffsetFormatToLoadedBlocks EA:1033-1038,
- * reversed on save EB:3872 — spec A.0/A.8-1). The file keeps the raw values;
- * the preview must apply the same offset to match in-game positions (QA-C1).
+ * The plugin's `applyImageLayoutOffsetFormatToLoadedBlocks` (EA:1033-1038, reversed
+ * on save EB:3872 — spec A.0/A.8-1) shifts the *invisible hitbox group root* of a
+ * compact `type: image` by +29 X / +248 Y on load. It does NOT move the image's
+ * visible pixels: those come from the expanded `<font:uiimages>` child glyph tiles
+ * (spec A.4/B.4), so the net on-screen position of the image is its raw file box.
+ *
+ * This is proven empirically by the plugin's own sample menus — profile.yml's icon
+ * grid and profile_rtp.yml's world cards only align with their labels/panel when each
+ * image sits at its file coordinate; adding +29/+248 pushed every icon down a full
+ * grid row, detaching it from its text label. The earlier QA-C1 fix added that offset
+ * to the preview on the (explicitly PLAUSIBLE, never in-game-verified) assumption that
+ * the root shift was visible; it is not. The web editor draws each compact image as a
+ * single <img> at the block box, so it renders at the file coordinate with no offset.
  */
-export const IMAGE_GROUP_OFFSET_X = 29;
-export const IMAGE_GROUP_OFFSET_Y = 248;
 
 export interface RenderElement {
   /** Path key: top-level index, then ".children.<i>" segments. */
@@ -124,11 +131,9 @@ function flattenBlock(
   const pivotY = DEFAULT_PIVOT_Y_RATIO * Math.max(1, height);
 
   const type = block.type();
-  const imageOffsetX = type === "image" ? IMAGE_GROUP_OFFSET_X : 0;
-  const imageOffsetY = type === "image" ? IMAGE_GROUP_OFFSET_Y : 0;
   const local = translation(
-    (sample?.x ?? block.x(resolve)) + (sample?.offsetX ?? 0) + imageOffsetX,
-    (sample?.y ?? block.y(resolve)) + (sample?.offsetY ?? 0) + imageOffsetY,
+    (sample?.x ?? block.x(resolve)) + (sample?.offsetX ?? 0),
+    (sample?.y ?? block.y(resolve)) + (sample?.offsetY ?? 0),
   );
   let m = multiply(parentMatrix, local);
   if (rotation !== 0) {

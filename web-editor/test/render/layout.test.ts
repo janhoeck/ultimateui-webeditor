@@ -165,8 +165,16 @@ describe("QA-C2: component references inside children", () => {
   });
 });
 
-describe("QA-C1: compact image group offset", () => {
-  it("renders compact type: image roots at file +29 X / +248 Y (plugin load offset)", () => {
+describe("QA-C1 (reverted): compact type: image roots render at file coordinates", () => {
+  // The plugin's applyImageLayoutOffsetFormatToLoadedBlocks shifts the invisible
+  // hitbox GROUP ROOT by +29 X / +248 Y on load, but the visible pixels come from the
+  // expanded <font:uiimages> child glyph tiles (spec A.4/B.4). The net on-screen position
+  // of the image is its file position — proven empirically: the plugin's own sample menus
+  // (profile.yml icon grid, profile_rtp.yml world cards) only line up with their labels
+  // when the image sits at its raw file coordinate. The web editor draws each compact image
+  // as a single <img> at that box, so it must NOT add the root offset (doing so detached
+  // every icon from its label by a full grid row).
+  it("renders compact type: image roots at their file coordinate (no visible load offset)", () => {
     const page = new PageModel(
       parseUiDocument(
         [
@@ -183,8 +191,30 @@ describe("QA-C1: compact image group offset", () => {
     );
     const els = flattenPage(page);
     const p = applyMatrix(els[0].matrix, 0, 0);
-    expect(p.x).toBe(129);
-    expect(p.y).toBe(448);
+    expect(p.x).toBe(100);
+    expect(p.y).toBe(200);
+  });
+
+  it("renders an image icon at the same coordinate as a non-image block with equal x/y", () => {
+    const page = new PageModel(
+      parseUiDocument(
+        [
+          "blocks:",
+          "- type: image",
+          "  x: 121.0",
+          "  y: 546.0",
+          "  image: crafting",
+          "- type: block",
+          "  x: 121.0",
+          "  y: 546.0",
+          "",
+        ].join("\n"),
+      ),
+    );
+    const els = flattenPage(page);
+    const img = applyMatrix(els[0].matrix, 0, 0);
+    const block = applyMatrix(els[1].matrix, 0, 0);
+    expect(img).toEqual(block);
   });
 
   it("does not shift non-image blocks", () => {
