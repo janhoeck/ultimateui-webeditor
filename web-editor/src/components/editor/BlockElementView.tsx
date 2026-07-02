@@ -164,8 +164,10 @@ export function BlockElementView({
     transform: toCssMatrix(el.matrix),
     transformOrigin: "0 0",
     opacity: el.hidden ? 1 : el.alpha,
-    pointerEvents: interactive && !el.locked ? "auto" : "none",
-    cursor: interactive && !el.locked ? "pointer" : undefined,
+    // Locked elements stay clickable (so they can be selected and unlocked);
+    // the canvas tools refuse to mutate them.
+    pointerEvents: interactive ? "auto" : "none",
+    cursor: interactive ? (el.locked ? "default" : "pointer") : undefined,
   };
 
   let content: ReactElement | null = null;

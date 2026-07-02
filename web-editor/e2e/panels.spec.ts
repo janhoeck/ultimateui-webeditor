@@ -32,6 +32,36 @@ test.describe("properties panel", () => {
     await expect(page.getByTestId("el-0")).toHaveCSS("opacity", "1");
   });
 
+  test("a locked element can be re-selected and unlocked from the canvas", async ({
+    page,
+  }) => {
+    await openEditor(page);
+    await loadSamples(page);
+    await selectElement(page, "27"); // img_close at x 489
+    await page.getByLabel("Locked", { exact: true }).click();
+
+    // deselect, then click the locked element again — it must stay selectable
+    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-testid^=selection-box-]")).toHaveCount(0);
+    await selectElement(page, "27");
+    await expect(page.getByLabel("Locked", { exact: true })).toBeChecked();
+
+    // while locked: no scale handles, dragging does not move it
+    await expect(page.getByTestId("scale-handle-se")).toHaveCount(0);
+    const box = (await page.getByTestId("el-27").boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2, { steps: 3 });
+    await page.mouse.up();
+    await expect(page.getByLabel("X", { exact: true })).toHaveValue("489.0");
+
+    // unlock via the Properties switch and verify it is editable again
+    await page.getByLabel("Locked", { exact: true }).click();
+    await expect(page.getByTestId("scale-handle-se")).toBeVisible();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByLabel("X", { exact: true })).toHaveValue("490.0");
+  });
+
   test("visibility toggle hides the element on the canvas", async ({ page }) => {
     await openEditor(page);
     await loadSamples(page);

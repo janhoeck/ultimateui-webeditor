@@ -271,9 +271,12 @@ export function EditorCanvas() {
       if (sel.length === 0) return;
       if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
+        // locked blocks are protected from deletion until unlocked
+        const removable = sel.filter((key) => !page.blockByKey(key)?.locked());
+        if (removable.length === 0) return;
         store.beginEdit();
         // remove deepest-first so indices stay valid
-        for (const key of [...sel].sort().reverse()) page.removeBlockByKey(key);
+        for (const key of [...removable].sort().reverse()) page.removeBlockByKey(key);
         store.commitEdit();
         store.clearSelection();
         return;
@@ -317,7 +320,7 @@ export function EditorCanvas() {
         return;
       }
       const el = byKey.get(key);
-      if (!el || el.locked) return;
+      if (!el) return;
 
       switch (tool) {
         case "move": {
@@ -329,32 +332,38 @@ export function EditorCanvas() {
             next = current.includes(key) ? current : [key];
           }
           store.setSelection(next);
+          // Locked blocks are selectable (so they can be unlocked in the
+          // Properties panel) but never draggable.
+          const draggable = next.flatMap((k) => {
+            const sel = byKey.get(k);
+            const block = page.blockByKey(k);
+            if (!sel || !block || block.locked()) return [];
+            return [
+              {
+                key: k,
+                startX: block.x(),
+                startY: block.y(),
+                invParent: invertMatrix(sel.parentMatrix),
+                worldRect: worldRect(sel),
+              },
+            ];
+          });
+          if (draggable.length === 0) break;
           store.beginEdit();
           drag.current = {
             kind: "move",
             startClientX: e.clientX,
             startClientY: e.clientY,
             moved: false,
-            blocks: next.flatMap((k) => {
-              const sel = byKey.get(k);
-              const block = page.blockByKey(k);
-              if (!sel || !block || block.locked()) return [];
-              return [
-                {
-                  key: k,
-                  startX: block.x(),
-                  startY: block.y(),
-                  invParent: invertMatrix(sel.parentMatrix),
-                  worldRect: worldRect(sel),
-                },
-              ];
-            }),
+            blocks: draggable,
           };
           break;
         }
         case "fill": {
+          const block = page.blockByKey(key);
+          if (!block || block.locked()) break;
           store.beginEdit();
-          page.blockByKey(key)?.setColorHex(useEditorStore.getState().activeColor);
+          block.setColorHex(useEditorStore.getState().activeColor);
           store.commitEdit();
           break;
         }
@@ -364,7 +373,7 @@ export function EditorCanvas() {
           break;
         }
         case "text": {
-          if (el.type === "text") {
+          if (el.type === "text" && !el.locked) {
             store.setSelection([key]);
             setEditingText(key);
           }
@@ -412,7 +421,8 @@ export function EditorCanvas() {
       onDoubleClick={(e) => {
         const blockEl = (e.target as HTMLElement).closest?.("[data-block-key]");
         const key = (blockEl as HTMLElement | null)?.dataset.blockKey;
-        if (key && byKey.get(key)?.type === "text") setEditingText(key);
+        const el = key ? byKey.get(key) : undefined;
+        if (key && el?.type === "text" && !el.locked) setEditingText(key);
       }}
     >
       <PageCanvas
@@ -440,10 +450,15 @@ export function EditorCanvas() {
           transformOrigin: "0 0",
           pointerEvents: "none",
         };
-        const single = store.selection.length === 1 && store.tool !== "text";
+        const single =
+          store.selection.length === 1 && store.tool !== "text" && !el.locked;
         return (
           <div key={key} data-testid={`selection-box-${key}`} style={style}>
-            <div className="absolute inset-0 border border-sky-400" />
+            <div
+              className={`absolute inset-0 border ${
+                el.locked ? "border-amber-400/80 border-dashed" : "border-sky-400"
+              }`}
+            />
             {single &&
               HANDLES.map((h) => (
                 <div

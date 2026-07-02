@@ -83,6 +83,84 @@ describe("EditorCanvas move tool", () => {
   });
 });
 
+describe("EditorCanvas locked elements", () => {
+  beforeEach(() => setup());
+
+  function lockBlock(name: string, index: number): void {
+    const store = useEditorStore.getState();
+    store.beginEdit(name);
+    new PageModel(store.pages[name]).blocks()[index].setLocked(true);
+    store.commitEdit();
+  }
+
+  it("locked elements stay selectable so they can be unlocked", () => {
+    const name = setup();
+    lockBlock(name, 0);
+    renderCanvas();
+    fireEvent.pointerDown(screen.getByTestId("el-0"), { button: 0 });
+    fireEvent.pointerUp(window);
+    expect(useEditorStore.getState().selection).toEqual(["0"]);
+    expect(screen.getByTestId("selection-box-0")).toBeInTheDocument();
+  });
+
+  it("locked elements cannot be dragged", () => {
+    const name = setup();
+    lockBlock(name, 0);
+    renderCanvas();
+    fireEvent.pointerDown(screen.getByTestId("el-0"), { button: 0, clientX: 0, clientY: 0 });
+    fireEvent.pointerMove(window, { clientX: 100, clientY: 100 });
+    fireEvent.pointerUp(window);
+    const page = new PageModel(useEditorStore.getState().pages[name]);
+    expect(page.blocks()[0].x()).toBe(94);
+    expect(page.blocks()[0].y()).toBe(209);
+  });
+
+  it("locked elements show no scale handles", () => {
+    const name = setup();
+    lockBlock(name, 0);
+    renderCanvas();
+    fireEvent.pointerDown(screen.getByTestId("el-0"), { button: 0 });
+    fireEvent.pointerUp(window);
+    expect(screen.queryByTestId("scale-handle-se")).toBeNull();
+  });
+
+  it("fill and Delete leave locked elements untouched", () => {
+    const name = setup();
+    lockBlock(name, 0);
+    renderCanvas();
+    useEditorStore.getState().setTool("fill");
+    useEditorStore.getState().setActiveColor("ff0000");
+    fireEvent.pointerDown(screen.getByTestId("el-0"), { button: 0 });
+    fireEvent.pointerUp(window);
+    let page = new PageModel(useEditorStore.getState().pages[name]);
+    expect(page.blocks()[0].colorHex()).toBe("000000");
+
+    useEditorStore.getState().setTool("move");
+    fireEvent.pointerDown(screen.getByTestId("el-0"), { button: 0 });
+    fireEvent.pointerUp(window);
+    fireEvent.keyDown(window, { key: "Delete" });
+    page = new PageModel(useEditorStore.getState().pages[name]);
+    expect(page.blocks().length).toBe(28);
+  });
+
+  it("unlocking via the model makes the element draggable again", () => {
+    const name = setup();
+    lockBlock(name, 0);
+    renderCanvas();
+    // unlock (as the Properties panel switch would)
+    const store = useEditorStore.getState();
+    store.beginEdit(name);
+    new PageModel(store.pages[name]).blocks()[0].setLocked(false);
+    store.commitEdit();
+
+    fireEvent.pointerDown(screen.getByTestId("el-0"), { button: 0, clientX: 0, clientY: 0 });
+    fireEvent.pointerMove(window, { clientX: 50, clientY: 0 });
+    fireEvent.pointerUp(window);
+    const page = new PageModel(useEditorStore.getState().pages[name]);
+    expect(page.blocks()[0].x()).toBe(144);
+  });
+});
+
 describe("EditorCanvas fill & picker tools", () => {
   beforeEach(() => setup());
 
