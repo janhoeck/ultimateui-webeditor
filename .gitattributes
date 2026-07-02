@@ -1,0 +1,3 @@
+# Line endings are semantically meaningful for round-trip fixtures (plugin saves CRLF,
+# jar resources are LF). Never let git normalize anything in this repo.
+* -text
