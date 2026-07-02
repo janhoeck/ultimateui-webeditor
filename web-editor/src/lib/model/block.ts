@@ -304,6 +304,26 @@ export class BlockModel {
     setAliased(this.node, PATHS.image, "image", name, "str");
   }
 
+  /** hover.color / hover.effect / hover.image (PSM:2511-2530, EA:1191). */
+  hoverValue(key: "color" | "effect" | "image"): string | undefined {
+    const v = readAliased(this.node, [`hover.${key}`, `style.hover.${key}`]);
+    return v == null ? undefined : String(v);
+  }
+
+  setHoverValue(key: "color" | "effect" | "image", value: string | undefined): void {
+    if (value === undefined || value === "") {
+      removeAliased(this.node, [`hover.${key}`, `style.hover.${key}`]);
+      // drop an emptied hover map entirely
+      const idx = this.node.entries.findIndex((e) => String(e.key.value) === "hover");
+      if (idx >= 0) {
+        const hover = this.node.entries[idx].value;
+        if (hover.t === "map" && hover.entries.length === 0) this.node.entries.splice(idx, 1);
+      }
+      return;
+    }
+    setAliased(this.node, [`hover.${key}`, `style.hover.${key}`], `hover.${key}`, value, "str");
+  }
+
   /**
    * Write a numeric field from user text: plain numbers become float/int
    * scalars, anything else (expressions, placeholders) is stored verbatim

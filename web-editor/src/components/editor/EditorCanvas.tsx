@@ -364,6 +364,7 @@ export function EditorCanvas() {
         }
         default:
           store.setSelection([key]);
+          if (tool === "action") store.setSidebarTab("actions");
       }
     },
     [byKey, page, store],

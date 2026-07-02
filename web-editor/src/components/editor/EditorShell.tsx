@@ -1,18 +1,23 @@
 "use client";
 
-import { ChangeEvent, useCallback, useRef, useState } from "react";
+import { ChangeEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Redo2, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
+  SidebarTab,
+  enableWorkspaceAutosave,
   loadSampleWorkspace,
+  restoreWorkspace,
   serializePage,
   useActivePage,
   useEditorStore,
 } from "@/store/editor";
+import { ActionsPanel } from "./ActionsPanel";
 import { AlignPanel } from "./AlignPanel";
 import { CanvasViewport } from "./CanvasViewport";
+import { DesignPanel } from "./DesignPanel";
 import { EditorCanvas } from "./EditorCanvas";
 import { LayersPanel } from "./LayersPanel";
 import { PropertiesPanel } from "./PropertiesPanel";
@@ -28,6 +33,16 @@ function downloadText(fileName: string, text: string): void {
   URL.revokeObjectURL(url);
 }
 
+function downloadBuffer(fileName: string, buf: ArrayBuffer): void {
+  const blob = new Blob([buf], { type: "application/zip" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fileName;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 export function EditorShell() {
   const store = useEditorStore();
   const page = useActivePage();
@@ -35,13 +50,25 @@ export function EditorShell() {
   const [dragOver, setDragOver] = useState(false);
   const [loadingSamples, setLoadingSamples] = useState(false);
 
+  // Restore the previous session once, then autosave on every change.
+  useEffect(() => {
+    restoreWorkspace();
+    return enableWorkspaceAutosave();
+  }, []);
+
   const openFiles = useCallback(
     async (files: FileList | File[]) => {
       for (const file of Array.from(files)) {
         if (/\.(yml|yaml)$/i.test(file.name)) {
           store.openYamlFile(file.name, await file.text());
         } else if (/\.png$/i.test(file.name)) {
-          store.openImageFile(file.name, URL.createObjectURL(file));
+          store.openImageFile(
+            file.name,
+            URL.createObjectURL(file),
+            await file.arrayBuffer(),
+          );
+        } else if (/\.zip$/i.test(file.name)) {
+          await store.importZip(await file.arrayBuffer());
         }
       }
     },
@@ -98,7 +125,7 @@ export function EditorShell() {
         <input
           ref={fileInputRef}
           type="file"
-          accept=".yml,.yaml,.png"
+          accept=".yml,.yaml,.png,.zip"
           multiple
           hidden
           onChange={onFileInput}
@@ -107,18 +134,27 @@ export function EditorShell() {
           {loadingSamples ? "Loading…" : "Load sample UI"}
         </Button>
         {page && store.activePage && (
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() =>
-              downloadText(
-                `${store.activePage}.yml`,
-                serializePage(store.pages[store.activePage!]),
-              )
-            }
-          >
-            Export .yml
-          </Button>
+          <>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                downloadText(
+                  `${store.activePage}.yml`,
+                  serializePage(store.pages[store.activePage!]),
+                )
+              }
+            >
+              Export .yml
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={async () => downloadBuffer("ultimateui-package.zip", await store.exportZip())}
+            >
+              Export .zip
+            </Button>
+          </>
         )}
         <Separator orientation="vertical" className="h-6" />
         <div className="flex items-center gap-1">
@@ -219,10 +255,20 @@ export function EditorShell() {
         </main>
         {page && (
           <aside className="flex w-72 shrink-0 flex-col border-l border-zinc-800 bg-[#0d0e11]">
-            <Tabs defaultValue="properties" className="flex min-h-0 flex-1 flex-col">
-              <TabsList className="m-2 grid shrink-0 grid-cols-2">
+            <Tabs
+              value={store.sidebarTab}
+              onValueChange={(v) => store.setSidebarTab(v as SidebarTab)}
+              className="flex min-h-0 flex-1 flex-col"
+            >
+              <TabsList className="m-2 grid shrink-0 grid-cols-4">
                 <TabsTrigger value="properties" className="text-xs">
-                  Properties
+                  Props
+                </TabsTrigger>
+                <TabsTrigger value="design" className="text-xs">
+                  Design
+                </TabsTrigger>
+                <TabsTrigger value="actions" className="text-xs">
+                  Actions
                 </TabsTrigger>
                 <TabsTrigger value="layers" className="text-xs">
                   Layers
@@ -230,6 +276,12 @@ export function EditorShell() {
               </TabsList>
               <TabsContent value="properties" className="min-h-0 flex-1 overflow-y-auto">
                 <PropertiesPanel />
+              </TabsContent>
+              <TabsContent value="design" className="min-h-0 flex-1 overflow-y-auto">
+                <DesignPanel />
+              </TabsContent>
+              <TabsContent value="actions" className="min-h-0 flex-1 overflow-y-auto">
+                <ActionsPanel />
               </TabsContent>
               <TabsContent value="layers" className="min-h-0 flex-1 overflow-y-auto">
                 <LayersPanel />

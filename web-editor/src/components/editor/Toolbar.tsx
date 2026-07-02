@@ -28,7 +28,7 @@ const TOOLS: { id: EditorTool; icon: typeof MousePointer2; label: string; hotkey
   { id: "picker", icon: Pipette, label: "Picker (I) — copy element color", hotkey: "i" },
   { id: "zoom", icon: ZoomIn, label: "Zoom (Z) — click to zoom, Alt/right-click out", hotkey: "z" },
   { id: "text", icon: Type, label: "Text (T) — click a text element to edit", hotkey: "t" },
-  { id: "action", icon: MousePointerClick, label: "Actions — coming with the Actions panel", disabled: true },
+  { id: "action", icon: MousePointerClick, label: "Actions — click an element to edit its click actions" },
   { id: "animation", icon: Clapperboard, label: "Animation — coming with the timeline", disabled: true },
 ];
 

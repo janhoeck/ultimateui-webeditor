@@ -1,6 +1,11 @@
 import { create } from "zustand";
 import { UDocument, parseUiDocument, serializeUiDocument } from "@/lib/uiyaml";
 import { PageModel } from "@/lib/model";
+import {
+  WorkspaceFiles,
+  exportWorkspaceZip,
+  importWorkspaceZip,
+} from "@/lib/workspace";
 
 export type ViewMode = "gui" | "hud";
 
@@ -30,16 +35,23 @@ export interface ViewportState {
   panY: number;
 }
 
+export type SidebarTab = "properties" | "design" | "actions" | "layers";
+
 export interface EditorState {
   /** Parsed page documents by page name (filename without .yml). */
   pages: Record<string, UDocument>;
   /** Parsed effect documents by effect name. */
   effects: Record<string, UDocument>;
+  /** Component templates by name (kept as raw text until M6 expansion). */
+  components: Record<string, string>;
   /** Image name (filename without .png) -> displayable URL. */
   images: Record<string, string>;
+  /** Raw image bytes (for zip export / persistence) where known. */
+  imageData: Record<string, ArrayBuffer>;
   activePage: string | undefined;
   mode: ViewMode;
   tool: EditorTool;
+  sidebarTab: SidebarTab;
   /** Selected block path keys ("3", "0.children.1"). */
   selection: string[];
   /** Current color (Fill tool / new blocks), 6-hex. */
@@ -52,11 +64,14 @@ export interface EditorState {
    */
   version: number;
 
-  openYamlFile(fileName: string, text: string, hint?: "page" | "effect"): string;
-  openImageFile(fileName: string, url: string): string;
+  openYamlFile(fileName: string, text: string, hint?: "page" | "effect" | "component"): string;
+  openImageFile(fileName: string, url: string, data?: ArrayBuffer): string;
+  importZip(data: ArrayBuffer): Promise<void>;
+  exportZip(): Promise<ArrayBuffer>;
   setActivePage(name: string): void;
   setMode(mode: ViewMode): void;
   setTool(tool: EditorTool): void;
+  setSidebarTab(tab: SidebarTab): void;
   setSelection(keys: string[]): void;
   toggleSelected(key: string): void;
   clearSelection(): void;
@@ -99,10 +114,13 @@ let pending: PendingEdit | null = null;
 export const useEditorStore = create<EditorState>((set, get) => ({
   pages: {},
   effects: {},
+  components: {},
   images: {},
+  imageData: {},
   activePage: undefined,
   mode: "gui",
   tool: "move",
+  sidebarTab: "properties",
   selection: [],
   activeColor: "8f8f8f",
   viewport: { zoom: 0.4, panX: 40, panY: 40 },
@@ -110,11 +128,19 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   openYamlFile(fileName, text, hint) {
     const name = baseName(fileName);
+    const path = fileName.replace(/\\/g, "/").toLowerCase();
+    const isComponent = hint === "component" || (hint === undefined && path.includes("components/"));
+    if (isComponent) {
+      set((s) => ({
+        components: { ...s.components, [name]: text },
+        version: s.version + 1,
+      }));
+      return name;
+    }
     const doc = parseUiDocument(text);
     const isEffect =
       hint === "effect" ||
-      (hint === undefined &&
-        (fileName.replace(/\\/g, "/").includes("effects/") || looksLikeEffect(doc)));
+      (hint === undefined && (path.includes("effects/") || looksLikeEffect(doc)));
     set((s) =>
       isEffect
         ? { effects: { ...s.effects, [name]: doc }, version: s.version + 1 }
@@ -127,10 +153,57 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     return name;
   },
 
-  openImageFile(fileName, url) {
+  openImageFile(fileName, url, data) {
     const name = baseName(fileName);
-    set((s) => ({ images: { ...s.images, [name]: url }, version: s.version + 1 }));
+    set((s) => ({
+      images: { ...s.images, [name]: url },
+      imageData: data ? { ...s.imageData, [name]: data } : s.imageData,
+      version: s.version + 1,
+    }));
     return name;
+  },
+
+  async importZip(data) {
+    const ws = await importWorkspaceZip(data);
+    const state = get();
+    for (const [name, text] of Object.entries(ws.pages))
+      state.openYamlFile(`pages/${name}.yml`, text, "page");
+    for (const [name, text] of Object.entries(ws.effects))
+      state.openYamlFile(`effects/${name}.yml`, text, "effect");
+    for (const [name, text] of Object.entries(ws.components))
+      state.openYamlFile(`components/${name}.yml`, text, "component");
+    for (const [name, buf] of Object.entries(ws.images)) {
+      const url = URL.createObjectURL(new Blob([buf], { type: "image/png" }));
+      state.openImageFile(`${name}.png`, url, buf);
+    }
+  },
+
+  async exportZip() {
+    const s = get();
+    const images: Record<string, ArrayBuffer> = { ...s.imageData };
+    // Fetch bytes for images we only know by URL (e.g. bundled samples).
+    await Promise.all(
+      Object.entries(s.images)
+        .filter(([name]) => !images[name])
+        .map(async ([name, url]) => {
+          try {
+            images[name] = await fetch(url).then((r) => r.arrayBuffer());
+          } catch {
+            // skip unfetchable image
+          }
+        }),
+    );
+    const ws: WorkspaceFiles = {
+      pages: Object.fromEntries(
+        Object.entries(s.pages).map(([n, d]) => [n, serializeUiDocument(d)]),
+      ),
+      effects: Object.fromEntries(
+        Object.entries(s.effects).map(([n, d]) => [n, serializeUiDocument(d)]),
+      ),
+      components: { ...s.components },
+      images,
+    };
+    return exportWorkspaceZip(ws);
   },
 
   setActivePage(name) {
@@ -143,6 +216,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   setTool(tool) {
     set({ tool });
+    if (tool === "action") set({ sidebarTab: "actions" });
+  },
+
+  setSidebarTab(tab) {
+    set({ sidebarTab: tab });
   },
 
   setSelection(keys) {
@@ -180,10 +258,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set({
       pages: {},
       effects: {},
+      components: {},
       images: {},
+      imageData: {},
       activePage: undefined,
       selection: [],
       tool: "move",
+      sidebarTab: "properties",
       version: 0,
     });
   },
@@ -257,6 +338,104 @@ export function useActivePage(): PageModel | undefined {
 /** Serialize a page for download. */
 export function serializePage(doc: UDocument): string {
   return serializeUiDocument(doc);
+}
+
+// ---------------------------------------------------------------------------
+// Workspace persistence (localStorage autosave/restore)
+
+const STORAGE_KEY = "uui-web-editor-workspace-v1";
+
+function bufferToBase64(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(bin);
+}
+
+function base64ToBuffer(b64: string): ArrayBuffer {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes.buffer;
+}
+
+interface PersistedWorkspace {
+  pages: Record<string, string>;
+  effects: Record<string, string>;
+  components: Record<string, string>;
+  images: Record<string, string>;
+  activePage?: string;
+}
+
+export function persistWorkspace(): void {
+  const s = useEditorStore.getState();
+  if (Object.keys(s.pages).length + Object.keys(s.effects).length === 0) {
+    localStorage.removeItem(STORAGE_KEY);
+    return;
+  }
+  const data: PersistedWorkspace = {
+    pages: Object.fromEntries(
+      Object.entries(s.pages).map(([n, d]) => [n, serializeUiDocument(d)]),
+    ),
+    effects: Object.fromEntries(
+      Object.entries(s.effects).map(([n, d]) => [n, serializeUiDocument(d)]),
+    ),
+    components: s.components,
+    images: Object.fromEntries(
+      Object.entries(s.imageData).map(([n, buf]) => [n, bufferToBase64(buf)]),
+    ),
+    activePage: s.activePage,
+  };
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  } catch {
+    // quota exceeded — silently skip autosave
+  }
+}
+
+export function restoreWorkspace(): boolean {
+  let data: PersistedWorkspace;
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return false;
+    data = JSON.parse(raw);
+  } catch {
+    return false;
+  }
+  const store = useEditorStore.getState();
+  for (const [name, text] of Object.entries(data.pages ?? {}))
+    store.openYamlFile(`pages/${name}.yml`, text, "page");
+  for (const [name, text] of Object.entries(data.effects ?? {}))
+    store.openYamlFile(`effects/${name}.yml`, text, "effect");
+  for (const [name, text] of Object.entries(data.components ?? {}))
+    store.openYamlFile(`components/${name}.yml`, text, "component");
+  for (const [name, b64] of Object.entries(data.images ?? {})) {
+    const buf = base64ToBuffer(b64);
+    const url = URL.createObjectURL(new Blob([buf], { type: "image/png" }));
+    store.openImageFile(`${name}.png`, url, buf);
+  }
+  if (data.activePage) store.setActivePage(data.activePage);
+  return Object.keys(data.pages ?? {}).length > 0;
+}
+
+/** Debounced autosave on every mutation. Returns an unsubscribe function. */
+export function enableWorkspaceAutosave(delayMs = 1000): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const unsub = useEditorStore.subscribe((state, prev) => {
+    if (state.version === prev.version && state.activePage === prev.activePage) return;
+    clearTimeout(timer);
+    timer = setTimeout(persistWorkspace, delayMs);
+  });
+  return () => {
+    clearTimeout(timer);
+    unsub();
+  };
+}
+
+export function clearPersistedWorkspace(): void {
+  localStorage.removeItem(STORAGE_KEY);
 }
 
 interface ManifestEntry {
