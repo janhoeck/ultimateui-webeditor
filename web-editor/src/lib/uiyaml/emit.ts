@@ -9,7 +9,9 @@ import { formatScalarValue } from "./scalars";
  */
 export function serializeUiDocument(doc: UDocument): string {
   const lines: string[] = [];
+  if (doc.commentBefore != null) pushComment(doc.commentBefore, 0, lines);
   if (doc.root != null) emitNode(doc.root, 0, lines);
+  if (doc.comment != null) pushComment(doc.comment, 0, lines);
   let text = lines.join(doc.newline);
   if (doc.trailingNewline && text.length > 0) text += doc.newline;
   return text;
@@ -58,8 +60,35 @@ function emitNode(node: UNode, indent: number, lines: string[]): void {
 
 function pushComment(comment: string, indent: number, lines: string[]): void {
   for (const line of comment.split("\n")) {
-    lines.push(line === "" ? "#" : " ".repeat(indent) + `#${line}`);
+    // An empty comment line is a blank line between/after comment lines.
+    lines.push(line === "" ? "" : " ".repeat(indent) + `#${line}`);
   }
+}
+
+/**
+ * Push a content line with an optional trailing comment. Comments spanning
+ * multiple lines put the first line on the content line and the rest as
+ * full-line comments indented one level deeper (so they re-attach to the same
+ * node on re-parse).
+ */
+function pushWithTrailing(
+  base: string,
+  comment: string | undefined,
+  indent: number,
+  lines: string[],
+): void {
+  if (comment == null) {
+    lines.push(base);
+    return;
+  }
+  const parts = comment.split("\n");
+  if (parts[0] === "" && parts.length > 1) {
+    lines.push(base);
+    pushComment(parts.slice(1).join("\n"), indent + 2, lines);
+    return;
+  }
+  lines.push(`${base} #${parts[0]}`);
+  if (parts.length > 1) pushComment(parts.slice(1).join("\n"), indent + 2, lines);
 }
 
 function emitMap(map: UMap, indent: number, lines: string[]): void {
@@ -71,24 +100,31 @@ function emitMap(map: UMap, indent: number, lines: string[]): void {
     return;
   }
   const pad = " ".repeat(indent);
+  if (map.headComment != null) pushComment(map.headComment, indent, lines);
   for (const entry of map.entries) {
     if (entry.spaceBefore) lines.push("");
     if (entry.commentBefore != null) pushComment(entry.commentBefore, indent, lines);
     const key = scalarText(entry.key);
     const value = entry.value;
-    const trailing = entry.comment != null ? ` #${entry.comment}` : "";
     if (value.t === "scalar") {
       const text = scalarText(value);
-      lines.push(pad + key + ":" + (text === "" ? "" : ` ${text}`) + trailing);
+      pushWithTrailing(
+        pad + key + ":" + (text === "" ? "" : ` ${text}`),
+        entry.comment,
+        indent,
+        lines,
+      );
     } else if (isEmptyCollection(value)) {
-      lines.push(pad + key + `: ${flowText(value)}` + trailing);
+      pushWithTrailing(pad + key + `: ${flowText(value)}`, entry.comment, indent, lines);
     } else if (value.t === "map") {
-      lines.push(pad + key + ":" + trailing);
+      pushWithTrailing(pad + key + ":", entry.comment, indent, lines);
       emitMap(value, indent + 2, lines);
+      if (entry.commentAfter != null) pushComment(entry.commentAfter, indent + 2, lines);
     } else {
-      lines.push(pad + key + ":" + trailing);
+      pushWithTrailing(pad + key + ":", entry.comment, indent, lines);
       // SnakeYAML block sequences are NOT indented relative to their key.
       emitSeq(value, indent, lines);
+      if (entry.commentAfter != null) pushComment(entry.commentAfter, indent + 2, lines);
     }
   }
 }
@@ -99,18 +135,22 @@ function emitSeq(seq: USeq, indent: number, lines: string[]): void {
     return;
   }
   const pad = " ".repeat(indent);
+  if (seq.headComment != null) pushComment(seq.headComment, indent, lines);
   for (const item of seq.items) {
+    if (item.spaceBefore) lines.push("");
+    if (item.commentBefore != null) pushComment(item.commentBefore, indent, lines);
     if (item.t === "scalar") {
       const text = scalarText(item);
-      lines.push(pad + "-" + (text === "" ? "" : ` ${text}`));
+      pushWithTrailing(pad + "-" + (text === "" ? "" : ` ${text}`), item.comment, indent, lines);
     } else if (isEmptyCollection(item)) {
-      lines.push(pad + `- ${flowText(item)}`);
+      pushWithTrailing(pad + `- ${flowText(item)}`, item.comment, indent, lines);
     } else {
       // Emit the collection at indent+2, then splice "- " into the first line.
       const start = lines.length;
       emitNode(item, indent + 2, lines);
       if (lines.length === start) throw new UiYamlError("empty block collection item");
       lines[start] = pad + "- " + lines[start].slice(indent + 2);
+      if (item.commentAfter != null) pushComment(item.commentAfter, indent + 2, lines);
     }
   }
 }

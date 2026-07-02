@@ -29,7 +29,10 @@ export function readRoundingPreset(block: BlockModel): RoundingPreset {
   const rounding = getChild(block.node, "rounding");
   if (!rounding) return "none";
   if (rounding.t === "scalar") {
+    if (rounding.value === false) return "none";
     const mode = String(rounding.value ?? "").toLowerCase();
+    // disabled forms mean NO rounding, not the regular preset (QA-C7)
+    if (["off", "disabled", "false", "none", "0", "no"].includes(mode)) return "none";
     if (mode === "default" || mode === "normal") return "regular";
     return (ROUNDING_PRESETS as readonly string[]).includes(mode)
       ? (mode as RoundingPreset)

@@ -97,6 +97,84 @@ describe("editing transactions + undo/redo", () => {
   });
 });
 
+describe("QA-A9/QA-A11: re-opening a same-named page", () => {
+  beforeEach(reset);
+
+  it("records the overwrite in history so Ctrl+Z restores in-memory edits", () => {
+    const name = openProfile();
+    const s = () => useEditorStore.getState();
+    // user edit
+    s().beginEdit(name);
+    new PageModel(s().pages[name]).blocks()[0].setX(500);
+    s().commitEdit();
+    const edited = serializeUiDocument(s().pages[name]);
+
+    // drop/import a same-named file with different content
+    s().openYamlFile("pages/profile.yml", "name: fresh\nblocks: []\n");
+    expect(serializeUiDocument(s().pages[name])).toBe("name: fresh\nblocks: []\n");
+
+    // undo restores the pre-overwrite (edited) document — not a stale one
+    expect(s().canUndo()).toBe(true);
+    s().undo();
+    expect(serializeUiDocument(s().pages[name])).toBe(edited);
+    // a second undo unwinds the user edit itself
+    s().undo();
+    expect(new PageModel(s().pages[name]).blocks()[0].x()).not.toBe(500);
+  });
+
+  it("does not push a history entry when the content is identical", () => {
+    const name = openProfile();
+    const s = () => useEditorStore.getState();
+    const original = serializeUiDocument(s().pages[name]);
+    s().openYamlFile("pages/profile.yml", original);
+    expect(s().canUndo()).toBe(false);
+  });
+});
+
+describe("QA-A10: open transactions vs undo/redo", () => {
+  beforeEach(reset);
+
+  it("beginEdit while a transaction is open commits the first transaction", () => {
+    const name = openProfile();
+    const s = () => useEditorStore.getState();
+    const original = serializeUiDocument(s().pages[name]);
+
+    s().beginEdit(name); // e.g. drag start
+    new PageModel(s().pages[name]).blocks()[0].setX(500);
+    // nested edit (e.g. inline-text blur mid-drag)
+    s().beginEdit(name);
+    new PageModel(s().pages[name]).blocks()[0].setY(600);
+    s().commitEdit();
+
+    // both changes were recorded (two entries), nothing lost
+    s().undo();
+    s().undo();
+    expect(serializeUiDocument(s().pages[name])).toBe(original);
+  });
+
+  it("undo/redo are no-ops while a transaction is open", () => {
+    const name = openProfile();
+    const s = () => useEditorStore.getState();
+    s().beginEdit(name);
+    new PageModel(s().pages[name]).blocks()[0].setX(100);
+    s().commitEdit();
+
+    s().beginEdit(name); // mid-drag
+    new PageModel(s().pages[name]).blocks()[0].setX(700);
+    s().undo(); // must not rewrite the doc under the open transaction
+    expect(new PageModel(s().pages[name]).blocks()[0].x()).toBe(700);
+    s().commitEdit();
+
+    // after committing, history is consistent: undo unwinds cleanly
+    s().undo();
+    expect(new PageModel(s().pages[name]).blocks()[0].x()).toBe(100);
+    s().undo();
+    expect(new PageModel(s().pages[name]).blocks()[0].x()).toBe(94);
+    s().redo();
+    expect(new PageModel(s().pages[name]).blocks()[0].x()).toBe(100);
+  });
+});
+
 describe("block path lookup", () => {
   beforeEach(reset);
 

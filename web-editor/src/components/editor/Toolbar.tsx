@@ -18,6 +18,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { isEditableEventTarget } from "@/lib/utils";
 import { EditorTool, useEditorStore } from "@/store/editor";
 
 const TOOLS: { id: EditorTool; icon: typeof MousePointer2; label: string; hotkey?: string; disabled?: boolean }[] = [
@@ -38,8 +39,7 @@ export function Toolbar() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      const target = e.target as HTMLElement | null;
-      if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
+      if (isEditableEventTarget(e.target)) return;
       const tool = TOOLS.find((t) => !t.disabled && t.hotkey === e.key.toLowerCase());
       if (tool) useEditorStore.getState().setTool(tool.id);
     };
@@ -59,6 +59,7 @@ export function Toolbar() {
                 <button
                   data-testid={`tool-${tool.id}`}
                   disabled={tool.disabled}
+                  aria-label={tool.label}
                   aria-pressed={active}
                   className={`grid h-8 w-8 place-items-center rounded-md transition-colors ${
                     active

@@ -16,7 +16,27 @@ export type UScalarKind = "str" | "int" | "float" | "bool" | "null";
 
 export type UScalarStyle = "plain" | "single" | "double";
 
-export interface UScalar {
+/**
+ * Comment/blank-line slots shared by all node kinds. They are only meaningful
+ * when the node is a SEQUENCE ITEM (map entries carry their own slots on
+ * UMapEntry) — except `headComment`, which applies to a collection that is a
+ * map entry's value (comment lines between the `key:` line and the first
+ * entry/item).
+ */
+interface UNodeComments {
+  /** Blank line before this sequence item in the source. */
+  spaceBefore?: boolean;
+  /** Full-line comment(s) before this sequence item ('\n'-joined). */
+  commentBefore?: string;
+  /** Trailing comment on the item's own line (scalar / empty-collection items). */
+  comment?: string;
+  /** Full-line comment(s) after a block collection item's content. */
+  commentAfter?: string;
+  /** Comment lines between a `key:` line and this collection's first entry. */
+  headComment?: string;
+}
+
+export interface UScalar extends UNodeComments {
   t: "scalar";
   value: UScalarValue;
   kind: UScalarKind;
@@ -39,16 +59,18 @@ export interface UMapEntry {
   commentBefore?: string;
   /** Trailing comment on the same line. */
   comment?: string;
+  /** Full-line comment(s) after a block collection value's content. */
+  commentAfter?: string;
 }
 
-export interface UMap {
+export interface UMap extends UNodeComments {
   t: "map";
   entries: UMapEntry[];
   /** Rendered in flow style (`{}` / `{a: b}`). */
   flow?: boolean;
 }
 
-export interface USeq {
+export interface USeq extends UNodeComments {
   t: "seq";
   items: UNode[];
   /** Rendered in flow style (`[]` / `[a, b]`). */
@@ -63,6 +85,10 @@ export interface UDocument {
   newline: "\n" | "\r\n";
   /** Whether the source file ended with a newline; reused on save. */
   trailingNewline: boolean;
+  /** Full-line comment(s) before the document content (comments-only files). */
+  commentBefore?: string;
+  /** Full-line comment(s) after the document content. */
+  comment?: string;
 }
 
 export class UiYamlError extends Error {}

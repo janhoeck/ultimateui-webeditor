@@ -65,6 +65,14 @@ export function TimelinePanel() {
   const [loop, setLoop] = useState(true);
   const rafRef = useRef<number | null>(null);
 
+  // A selected keyframe belongs to ONE element — switching the selection must
+  // not leave "Delete keyframe" pointed at the previous block (QA-E1).
+  const prevKeyRef = useRef(key);
+  if (prevKeyRef.current !== key) {
+    prevKeyRef.current = key;
+    if (selectedKf) setSelectedKf(null);
+  }
+
   const anim = useMemo(
     () => (block ? readAnimation(block) : undefined),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -73,7 +81,9 @@ export function TimelinePanel() {
 
   const tick = store.animTick ?? 0;
   const endTick = anim ? Math.max(animationEndTick(anim), 20) : 60;
-  const viewTicks = Math.min(400, Math.max(60, Math.ceil((endTick + 15) / 20) * 20));
+  // No 400 cap here: endTick includes the delay, and the scrubber must be
+  // able to reach every rendered keyframe (QA-E1).
+  const viewTicks = Math.max(60, Math.ceil((endTick + 15) / 20) * 20);
 
   // Playback loop
   useEffect(() => {
@@ -126,17 +136,27 @@ export function TimelinePanel() {
     ? anim?.tracks[selectedKf.track].find((k) => k.tick === selectedKf.tick)
     : undefined;
 
-  const addKeyframe = (track: TrackName) => {
+  /**
+   * Add/refresh a keyframe at an ABSOLUTE timeline tick (defaults to the
+   * playhead). Keyframe map keys are delay-relative, so the delay is
+   * subtracted; adding on top of an existing keyframe keeps its interpolation
+   * and (for position) its addx/addy extras (QA-E1).
+   */
+  const addKeyframe = (track: TrackName, atTick: number = tick) => {
+    const delay = anim?.delay ?? 0;
+    const kfTick = Math.max(0, Math.round(atTick) - delay);
+    const existing = anim?.tracks[track].find((k) => k.tick === kfTick);
+    let value = currentTrackValue(track, block, anim, atTick);
+    if (track === "position" && existing && typeof existing.value === "object") {
+      const prev = existing.value as { addx?: number; addy?: number };
+      if (prev.addx !== undefined || prev.addy !== undefined) {
+        value = { ...(value as object), addx: prev.addx, addy: prev.addy } as KeyframeValue;
+      }
+    }
     store.beginEdit();
-    setAnimationKeyframe(
-      block,
-      track,
-      Math.round(tick),
-      currentTrackValue(track, block, anim, tick),
-      "linear",
-    );
+    setAnimationKeyframe(block, track, kfTick, value, existing?.interpolation ?? "linear");
     store.commitEdit();
-    setSelectedKf({ track, tick: Math.round(tick) });
+    setSelectedKf({ track, tick: kfTick });
   };
 
   const setInterpolation = (mode: Interpolation) => {
@@ -210,10 +230,18 @@ export function TimelinePanel() {
             type="number"
             min={0}
             className="h-6 w-16 px-1 text-xs"
-            value={anim?.delay ?? 0}
-            onChange={(e) => {
-              const v = parseInt(e.target.value, 10);
-              if (!Number.isFinite(v) || !anim) return;
+            // commit on blur/Enter, not per keystroke — a keystroke-commit
+            // floods undo with partial values and blocks clearing (QA-E1)
+            key={`tl-delay-${anim?.delay ?? 0}`}
+            defaultValue={anim?.delay ?? 0}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+              e.stopPropagation();
+            }}
+            onBlur={(e) => {
+              if (!anim) return;
+              const v = e.target.value === "" ? 0 : parseInt(e.target.value, 10);
+              if (!Number.isFinite(v) || v === anim.delay) return;
               store.beginEdit();
               setAnimationDelay(block, v);
               store.commitEdit();
@@ -245,7 +273,8 @@ export function TimelinePanel() {
                   const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
                   const t = Math.round(((e.clientX - rect.left) / rect.width) * viewTicks);
                   store.setAnimTick(t);
-                  addKeyframe(track);
+                  // pass the tick explicitly — `tick` in this render is stale (QA-E1)
+                  addKeyframe(track, t);
                 }}
               >
                 {/* playhead */}

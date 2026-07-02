@@ -14,9 +14,14 @@ import {
 import {
   ACTION_TYPES,
   ActionType,
+  BlockModel,
   UiAction,
+  addAction,
+  moveAction,
   readActions,
-  writeActions,
+  removeAction,
+  updateActionType,
+  updateActionValue,
 } from "@/lib/model";
 import { useActivePage, useEditorStore } from "@/store/editor";
 
@@ -50,6 +55,8 @@ function ValueInput({
       aria-label="Action value"
       value={text}
       placeholder={VALUE_PLACEHOLDERS[action.type]}
+      // `close` takes no value — typing here would end up in the file (QA-E9)
+      disabled={action.type === "close"}
       className="h-7 px-2 font-mono text-xs"
       onChange={(e) => setText(e.target.value)}
       onKeyDown={(e) => {
@@ -82,9 +89,11 @@ export function ActionsPanel() {
 
   const actions = readActions(block);
 
-  const update = (next: UiAction[]) => {
+  // Every edit mutates only the touched action in place (QA-B2): unknown
+  // per-action keys and alias type spellings on other actions round-trip.
+  const edit = (fn: (b: BlockModel) => void) => {
     store.beginEdit();
-    writeActions(block, next);
+    fn(block);
     store.commitEdit();
   };
 
@@ -98,7 +107,7 @@ export function ActionsPanel() {
           size="sm"
           variant="secondary"
           className="h-7 gap-1 px-2 text-xs"
-          onClick={() => update([...actions, { type: "command", value: "" }])}
+          onClick={() => edit((b) => addAction(b, { type: "command", value: "" }))}
         >
           <Plus className="h-3 w-3" /> Add
         </Button>
@@ -116,9 +125,7 @@ export function ActionsPanel() {
           <div className="flex items-center gap-1">
             <Select
               value={action.type}
-              onValueChange={(v) =>
-                update(actions.map((a, j) => (j === i ? { ...a, type: v as ActionType } : a)))
-              }
+              onValueChange={(v) => edit((b) => updateActionType(b, i, v as ActionType))}
             >
               <SelectTrigger size="sm" aria-label="Action type" className="h-7 flex-1 text-xs">
                 <SelectValue />
@@ -137,11 +144,7 @@ export function ActionsPanel() {
               className="h-7 w-7"
               title="Move action up"
               disabled={i === 0}
-              onClick={() => {
-                const next = [...actions];
-                [next[i - 1], next[i]] = [next[i], next[i - 1]];
-                update(next);
-              }}
+              onClick={() => edit((b) => moveAction(b, i, i - 1))}
             >
               <ArrowUp className="h-3 w-3" />
             </Button>
@@ -151,11 +154,7 @@ export function ActionsPanel() {
               className="h-7 w-7"
               title="Move action down"
               disabled={i === actions.length - 1}
-              onClick={() => {
-                const next = [...actions];
-                [next[i], next[i + 1]] = [next[i + 1], next[i]];
-                update(next);
-              }}
+              onClick={() => edit((b) => moveAction(b, i, i + 1))}
             >
               <ArrowDown className="h-3 w-3" />
             </Button>
@@ -164,16 +163,14 @@ export function ActionsPanel() {
               variant="ghost"
               className="h-7 w-7 text-red-400 hover:text-red-300"
               title="Delete action"
-              onClick={() => update(actions.filter((_, j) => j !== i))}
+              onClick={() => edit((b) => removeAction(b, i))}
             >
               <Trash2 className="h-3 w-3" />
             </Button>
           </div>
           <ValueInput
             action={action}
-            onCommit={(value) =>
-              update(actions.map((a, j) => (j === i ? { ...a, value } : a)))
-            }
+            onCommit={(value) => edit((b) => updateActionValue(b, i, value))}
           />
         </div>
       ))}

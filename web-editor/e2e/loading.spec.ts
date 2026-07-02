@@ -92,3 +92,40 @@ test.describe("loading & workspace", () => {
     await expect(page.getByTestId("el-1").locator("img")).toBeVisible();
   });
 });
+
+test.describe("shell polish", () => {
+  test("QA-F4: empty-state copy has proper spacing", async ({ page }) => {
+    await openEditor(page);
+    const copy = await page.locator("main p").first().textContent();
+    expect(copy).toContain(".yml pages");
+    expect(copy).toContain(".png images");
+    expect(copy).not.toContain(".pngimages");
+    expect(copy).not.toContain("and.yml");
+  });
+
+  test("QA-F1: tool buttons expose labels and hover tooltips", async ({ page }) => {
+    await openEditor(page);
+    await loadSamples(page);
+    await expect(page.getByTestId("tool-move")).toHaveAttribute("aria-label", /Move/);
+    await expect(page.getByTestId("tool-fill")).toHaveAttribute("aria-label", /Fill/);
+    await page.getByTestId("tool-fill").hover();
+    await expect(page.getByRole("tooltip")).toBeVisible();
+  });
+
+  test("QA-A4: dropping a corrupt yml shows an error and keeps loading the rest", async ({ page }, testInfo) => {
+    const brokenPath = testInfo.outputPath("broken.yml");
+    const goodPath = testInfo.outputPath("good_page.yml");
+    fs.writeFileSync(brokenPath, "foo: [unclosed");
+    fs.writeFileSync(goodPath, readFixture("examples/stats_level.yml"));
+    await openEditor(page);
+    await page.locator('input[type="file"]').setInputFiles([brokenPath, goodPath]);
+    // valid page loaded
+    await expect(
+      page.getByRole("button", { name: "good_page", exact: true }),
+    ).toBeVisible();
+    // visible error notice for the broken one
+    await expect(page.getByTestId("file-notices")).toContainText("broken.yml");
+    await page.getByRole("button", { name: "Dismiss" }).click();
+    await expect(page.getByTestId("file-notices")).toHaveCount(0);
+  });
+});

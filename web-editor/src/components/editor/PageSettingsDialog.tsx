@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -48,6 +49,11 @@ function TextRow({
         defaultValue={value}
         placeholder={placeholder}
         className="h-7 px-2 text-xs"
+        onKeyDown={(e) => {
+          // Enter commits (via blur) — dialog fields must not lose typed
+          // values when the dialog closes (QA-E4)
+          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+        }}
         onBlur={(e) => {
           if (e.target.value !== value) onCommit(e.target.value);
         }}
@@ -69,6 +75,7 @@ function NumberRow({
   fallback: number;
   onCommit: (v: number | undefined) => void;
 }) {
+  const [invalid, setInvalid] = useState(false);
   return (
     <div>
       <Label htmlFor={id} className="mb-1 block text-[11px] text-zinc-400">
@@ -80,16 +87,32 @@ function NumberRow({
         key={`${id}-${value ?? "d"}`}
         defaultValue={value ?? ""}
         placeholder={String(fallback)}
+        aria-invalid={invalid || undefined}
         className="h-7 px-2 text-xs"
+        onKeyDown={(e) => {
+          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+        }}
         onBlur={(e) => {
+          // badInput ("-", "5e") reads as "" — flag it instead of silently
+          // deleting the YAML key (QA-B6)
+          if (e.target.validity?.badInput) {
+            setInvalid(true);
+            return;
+          }
+          setInvalid(false);
           if (e.target.value === "") {
-            onCommit(undefined);
+            if (value !== undefined) onCommit(undefined);
             return;
           }
           const n = parseFloat(e.target.value);
           if (Number.isFinite(n) && n !== value) onCommit(n);
         }}
       />
+      {invalid && (
+        <p role="alert" className="mt-0.5 text-[10px] leading-3 text-red-400">
+          Invalid number — not saved.
+        </p>
+      )}
     </div>
   );
 }
@@ -149,6 +172,13 @@ function EffectSelect({
               {name}
             </SelectItem>
           ))}
+          {value !== undefined && !effects.includes(value) && (
+            // keep a file reference visible even when the effect is not in
+            // the workspace (QA-E5)
+            <SelectItem value={value} className="text-xs">
+              {value} (missing)
+            </SelectItem>
+          )}
         </SelectContent>
       </Select>
     </div>
@@ -176,7 +206,12 @@ export function PageSettingsDialog() {
           Page settings…
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[85vh] max-w-lg overflow-y-auto">
+      <DialogContent
+        className="max-h-[85vh] max-w-lg overflow-y-auto"
+        // Escape closes the dialog: commit the focused field first so typed
+        // values are not silently lost (QA-E4)
+        onEscapeKeyDown={() => (document.activeElement as HTMLElement | null)?.blur?.()}
+      >
         <DialogHeader>
           <DialogTitle>Page settings — {page.name() || store.activePage}</DialogTitle>
           <DialogDescription>
@@ -263,8 +298,11 @@ export function PageSettingsDialog() {
               <BoolRow
                 id="ps-close-death"
                 label="Close on death"
-                checked={page.boolProp("behavior.close-on-death")}
-                onChange={(v) => edit((p) => p.setBoolProp("behavior.close-on-death", v))}
+                // plugin default is TRUE (decompiled-semantics.md ED:286) —
+                // absence of the key means "on", and turning it off writes
+                // `close-on-death: false` (QA-B4)
+                checked={page.boolProp("behavior.close-on-death", true)}
+                onChange={(v) => edit((p) => p.setBoolProp("behavior.close-on-death", v, true))}
               />
               <BoolRow
                 id="ps-close-damage"

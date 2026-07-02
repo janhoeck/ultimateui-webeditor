@@ -111,6 +111,28 @@ class Parser {
   }
 }
 
+/**
+ * Whether user-typed text is acceptable for a numeric block field (QA-A2):
+ * a plain number, an expression the plugin's grammar can evaluate, or any
+ * %placeholder%-carrying value (those resolve at runtime, so they are always
+ * allowed). Property editors use this to flag garbage before it reaches the
+ * saved file — input rejected here would make the plugin fail to evaluate
+ * the field in-game.
+ */
+export function isValidNumericInput(text: string): boolean {
+  const t = text.trim();
+  if (t === "") return false;
+  // Placeholder tokens (incl. MIN/MAX/DEFAULT constraint forms) are resolved
+  // by PlaceholderAPI at runtime — accept them verbatim.
+  if (t.includes("%")) return true;
+  try {
+    evaluateExpression(t);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Placeholders
 
@@ -119,7 +141,13 @@ export type PlaceholderResolver = (name: string) => string | number | undefined;
 const DOUBLE_PERCENT_RE = /%%([A-Za-z0-9_:\-.]+)%%/g;
 // A placeholder token: %body% where body may carry ,MIN=..;MAX=..,DEFAULT=..
 const TOKEN_RE = /%([^%\s][^%]*)%/g;
-const CONSTRAINT_RE = /[,;]\s*(MIN|MAX|DEFAULT)\s*=\s*([-+]?\d+(?:[.,]\d+)?)\s*/gi;
+// Separator before a constraint may be ','/';' or plain whitespace. No
+// trailing \s* — it would swallow the next constraint's separator.
+const CONSTRAINT_RE = /[,;\s]\s*(MIN|MAX|DEFAULT)\s*=\s*([-+]?\d+(?:[.,]\d+)?)/gi;
+// HANDOFF §4.11 trailing form: `%name% MIN=1,MAX=20,DEFAULT=20%` — the clamp
+// clause follows the CLOSING '%' and is terminated by a final '%' (QA-C3).
+const TRAILING_CONSTRAINT_RE =
+  /%([^%\s][^%]*)%((?:\s*(?:MIN|MAX|DEFAULT)\s*=\s*[-+]?\d+(?:[.,]\d+)?\s*[,;]?)+)%/gi;
 
 /** Format a number like Java BigDecimal.stripTrailingZeros().toPlainString(). */
 function stripTrailingZeros(value: number): string {
@@ -128,10 +156,39 @@ function stripTrailingZeros(value: number): string {
   return s === "" || s === "-" ? "0" : s;
 }
 
+/** Full-string numeric parse (Java Double.parseDouble semantics — "12abc" is NOT 12). */
+function parseStrictNumber(text: string): number {
+  const t = text.trim().replace(",", ".");
+  return /^[-+]?\d+(?:\.\d+)?$/.test(t) ? parseFloat(t) : NaN;
+}
+
+interface Constraints {
+  min?: number;
+  max?: number;
+  def?: number;
+}
+
+/** Clamp a resolved placeholder; undefined = keep the original token. */
+function applyConstraints(
+  resolved: string | number | undefined,
+  c: Constraints,
+): string | undefined {
+  let num = resolved === undefined ? NaN : parseStrictNumber(String(resolved));
+  if (!Number.isFinite(num)) {
+    if (c.def === undefined) return undefined;
+    num = c.def;
+  }
+  let { min, max } = c;
+  if (min !== undefined && max !== undefined && min > max) [min, max] = [max, min];
+  if (min !== undefined) num = Math.max(min, num);
+  if (max !== undefined) num = Math.min(max, num);
+  return stripTrailingZeros(num);
+}
+
 /**
  * Substitute %name% tokens (PlaceholderAPI stand-in). Unknown placeholders are
  * left untouched. Supports the plugin's numeric MIN/MAX/DEFAULT constraints
- * inside the token.
+ * both inside the token and in the trailing `%name% MIN=..%` form.
  */
 export function substitutePlaceholders(
   text: string,
@@ -139,19 +196,28 @@ export function substitutePlaceholders(
 ): string {
   // The plugin normalizes %%name%% to %name% first.
   let out = text.replace(DOUBLE_PERCENT_RE, "%$1%");
+  out = out.replace(TRAILING_CONSTRAINT_RE, (token, body: string, ctext: string) => {
+    const c: Constraints = {};
+    for (const m of ctext.matchAll(/(MIN|MAX|DEFAULT)\s*=\s*([-+]?\d+(?:[.,]\d+)?)/gi)) {
+      const num = parseFloat(m[2].replace(",", "."));
+      const k = m[1].toUpperCase();
+      if (k === "MIN") c.min = num;
+      else if (k === "MAX") c.max = num;
+      else c.def = num;
+    }
+    return applyConstraints(resolve(body.trim()), c) ?? token;
+  });
   out = out.replace(TOKEN_RE, (token, body: string) => {
-    let min: number | undefined;
-    let max: number | undefined;
-    let def: number | undefined;
+    const c: Constraints = {};
     let sawConstraint = false;
     const name = body
       .replace(CONSTRAINT_RE, (_m, key: string, value: string) => {
         sawConstraint = true;
         const num = parseFloat(value.replace(",", "."));
         const k = key.toUpperCase();
-        if (k === "MIN") min = num;
-        else if (k === "MAX") max = num;
-        else def = num;
+        if (k === "MIN") c.min = num;
+        else if (k === "MAX") c.max = num;
+        else c.def = num;
         return "";
       })
       .trim();
@@ -159,16 +225,7 @@ export function substitutePlaceholders(
     if (!sawConstraint) {
       return resolved === undefined ? token : String(resolved);
     }
-    let num =
-      resolved === undefined ? NaN : parseFloat(String(resolved).replace(",", "."));
-    if (!Number.isFinite(num)) {
-      if (def === undefined) return token;
-      num = def;
-    }
-    if (min !== undefined && max !== undefined && min > max) [min, max] = [max, min];
-    if (min !== undefined) num = Math.max(min, num);
-    if (max !== undefined) num = Math.min(max, num);
-    return stripTrailingZeros(num);
+    return applyConstraints(resolved, c) ?? token;
   });
   return out;
 }
@@ -187,10 +244,13 @@ export function resolveNumericValue(
   resolve: PlaceholderResolver = () => undefined,
 ): number | undefined {
   if (raw == null) return undefined;
-  if (typeof raw === "number") return raw;
+  // Non-finite values (`.nan`/`.inf` scalars) must not leak into canvas
+  // math/CSS transforms — treat them as unresolvable (QA-C5).
+  if (typeof raw === "number") return Number.isFinite(raw) ? raw : undefined;
   const substituted = substitutePlaceholders(raw, resolve);
   try {
-    return evaluateExpression(substituted);
+    const value = evaluateExpression(substituted);
+    return Number.isFinite(value) ? value : undefined;
   } catch {
     return undefined;
   }

@@ -128,7 +128,11 @@ function componentName(map: UMap): string | undefined {
 function expandBody(nodes: UNode[], scope: ParamScope, out: UMap[]): void {
   for (const node of nodes) {
     if (!isMap(node)) continue;
-    if (!parseBooleanFlag(scalarValue(getChild(node, "enabled")), true)) continue;
+    // `enabled: "{param}"` must be substituted BEFORE evaluation (QA-C7).
+    const enabledRaw = scalarValue(getChild(node, "enabled"));
+    const enabled =
+      typeof enabledRaw === "string" ? substituteText(enabledRaw, scope) : enabledRaw;
+    if (!parseBooleanFlag(enabled, true)) continue;
 
     const loopRaw = scalarValue(getChild(node, "loop"));
     if (loopRaw !== undefined) {
@@ -147,9 +151,13 @@ function expandBody(nodes: UNode[], scope: ParamScope, out: UMap[]): void {
 
     const caseRaw = scalarValue(getChild(node, "case"));
     if (caseRaw !== undefined) {
-      const value = substituteText(String(caseRaw), scope).trim().toLowerCase();
+      const matched = substituteText(String(caseRaw), scope).trim();
+      const value = matched.toLowerCase();
       const branchKey = parseBooleanFlag(value, false) ? "true" : "false";
-      const branch = getChild(node, branchKey) ?? getChild(node, value);
+      // The matched value's own branch wins over the boolean fallback, and
+      // the original casing is tried first (QA-C7).
+      const branch =
+        getChild(node, matched) ?? getChild(node, value) ?? getChild(node, branchKey);
       if (branch && isSeq(branch)) {
         const items = branch.items.map(cloneNode);
         for (const item of items) substituteNode(item, scope);

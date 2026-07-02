@@ -39,6 +39,17 @@ describe("EditorCanvas selection", () => {
     expect(useEditorStore.getState().selection).toEqual(["0", "2"]);
   });
 
+  it("QA-D6: shift-click on a selected element deselects it", () => {
+    renderCanvas();
+    fireEvent.pointerDown(screen.getByTestId("el-0"), { button: 0 });
+    fireEvent.pointerUp(window);
+    fireEvent.pointerDown(screen.getByTestId("el-2"), { button: 0, shiftKey: true });
+    fireEvent.pointerUp(window);
+    fireEvent.pointerDown(screen.getByTestId("el-0"), { button: 0, shiftKey: true });
+    fireEvent.pointerUp(window);
+    expect(useEditorStore.getState().selection).toEqual(["2"]);
+  });
+
   it("clears selection when clicking the empty canvas", () => {
     renderCanvas();
     fireEvent.pointerDown(screen.getByTestId("el-0"), { button: 0 });
@@ -68,6 +79,46 @@ describe("EditorCanvas move tool", () => {
     store.undo();
     const restored = new PageModel(useEditorStore.getState().pages[name]);
     expect(restored.blocks()[0].x()).toBe(94);
+  });
+
+  it("QA-A7: dragging a block with expression coords offsets the expression", () => {
+    useEditorStore.getState().closeAll();
+    const name = useEditorStore
+      .getState()
+      .openYamlFile(
+        "pages/expr.yml",
+        "name: expr\nblocks:\n- type: block\n  id: a\n  x: 548.0-65\n  y: 100.0\n  width: 50.0\n  height: 50.0\n",
+      );
+    useEditorStore.getState().setActivePage(name);
+    useEditorStore.getState().setViewport({ zoom: 1, panX: 0, panY: 0 });
+    renderCanvas();
+    fireEvent.pointerDown(screen.getByTestId("el-0"), { button: 0, clientX: 0, clientY: 0 });
+    fireEvent.pointerMove(window, { clientX: 60, clientY: 0 });
+    fireEvent.pointerUp(window);
+    const out = serializeUiDocument(useEditorStore.getState().pages[name]);
+    expect(out).toContain("  x: 548.0-65+60\n");
+    // y untouched — horizontal drag must not rewrite it
+    expect(out).toContain("  y: 100.0\n");
+  });
+
+  it("QA-A7: arrow-key nudge offsets expression coords and leaves the other axis alone", () => {
+    useEditorStore.getState().closeAll();
+    const name = useEditorStore
+      .getState()
+      .openYamlFile(
+        "pages/expr.yml",
+        "name: expr\nblocks:\n- type: block\n  id: a\n  x: 548.0-65\n  y: 100\n  width: 50.0\n  height: 50.0\n",
+      );
+    useEditorStore.getState().setActivePage(name);
+    useEditorStore.getState().setViewport({ zoom: 1, panX: 0, panY: 0 });
+    renderCanvas();
+    fireEvent.pointerDown(screen.getByTestId("el-0"), { button: 0 });
+    fireEvent.pointerUp(window);
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    const out = serializeUiDocument(useEditorStore.getState().pages[name]);
+    expect(out).toContain("  x: 548.0-65-1\n");
+    // y keeps its original int form untouched
+    expect(out).toContain("  y: 100\n");
   });
 
   it("escape during drag cancels the edit", () => {
@@ -229,7 +280,7 @@ describe("EditorCanvas keyboard", () => {
     expect(page.blocks()[0].x()).toBe(95);
   });
 
-  it("ctrl+d duplicates the selected block", () => {
+  it("ctrl+d duplicates the selected block and selects the copy (QA-D6)", () => {
     const name = setup();
     renderCanvas();
     fireEvent.pointerDown(screen.getByTestId("el-0"), { button: 0 });
@@ -237,5 +288,24 @@ describe("EditorCanvas keyboard", () => {
     fireEvent.keyDown(window, { key: "d", ctrlKey: true });
     const page = new PageModel(useEditorStore.getState().pages[name]);
     expect(page.blocks().length).toBe(29);
+    // the selection moved to the appended copy, not the original
+    expect(useEditorStore.getState().selection).toEqual(["28"]);
+  });
+
+  it("QA-D3: Delete on a focused ARIA switch never deletes the canvas selection", () => {
+    const name = setup();
+    renderCanvas();
+    fireEvent.pointerDown(screen.getByTestId("el-0"), { button: 0 });
+    fireEvent.pointerUp(window);
+    const sw = document.createElement("button");
+    sw.setAttribute("role", "switch");
+    document.body.appendChild(sw);
+    try {
+      fireEvent.keyDown(sw, { key: "Delete" });
+      const page = new PageModel(useEditorStore.getState().pages[name]);
+      expect(page.blocks().length).toBe(28);
+    } finally {
+      sw.remove();
+    }
   });
 });

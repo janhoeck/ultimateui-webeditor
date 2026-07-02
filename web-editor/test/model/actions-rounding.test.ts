@@ -4,6 +4,11 @@ import {
   PageModel,
   readActions,
   writeActions,
+  addAction,
+  moveAction,
+  removeAction,
+  updateActionType,
+  updateActionValue,
   normalizeActionType,
   ACTION_TYPES,
   applyRoundingPreset,
@@ -64,6 +69,98 @@ describe("actions model", () => {
     writeActions(block, []);
     expect(block.section("actions")).toBeUndefined();
     expect(readActions(block)).toEqual([]);
+  });
+});
+
+describe("QA-B2: in-place action edits preserve untouched data", () => {
+  const SRC = [
+    "blocks:",
+    "- type: block",
+    "  actions:",
+    "  - type: playsound",
+    "    data: entity.player.levelup 1,2",
+    "    custom-key: keep-me",
+    "  - type: redirect",
+    "    value: shop",
+    "    name: shop",
+    "  - type: message",
+    "    name: hello there",
+    "",
+  ].join("\n");
+
+  function load() {
+    const doc = parseUiDocument(SRC);
+    return { doc, block: new PageModel(doc).blocks()[0] };
+  }
+
+  it("reads the alias/data forms", () => {
+    const { block } = load();
+    expect(readActions(block)).toEqual([
+      { type: "sound", value: "entity.player.levelup 1,2" },
+      { type: "redirect", value: "shop" },
+      { type: "message", value: "hello there" },
+    ]);
+  });
+
+  it("editing one value leaves every other action byte-identical", () => {
+    const { doc, block } = load();
+    updateActionValue(block, 1, "profile");
+    const out = serializeUiDocument(doc);
+    // untouched: alias type, unknown keys
+    expect(out).toContain("  - type: playsound\n    data: entity.player.levelup 1,2\n    custom-key: keep-me\n");
+    // edited action keeps name in sync (was a duplicate)
+    expect(out).toContain("  - type: redirect\n    value: profile\n    name: profile\n");
+    // name-only action untouched
+    expect(out).toContain("  - type: message\n    name: hello there\n");
+  });
+
+  it("editing a name-only action writes to name, not a new value key", () => {
+    const { doc, block } = load();
+    updateActionValue(block, 2, "welcome!");
+    const out = serializeUiDocument(doc);
+    expect(out).toContain("  - type: message\n    name: welcome!\n");
+    expect(readActions(block)[2].value).toBe("welcome!");
+  });
+
+  it("selecting the type an alias already normalizes to is a no-op", () => {
+    const { doc, block } = load();
+    const before = serializeUiDocument(doc);
+    updateActionType(block, 0, "sound"); // playsound == sound
+    expect(serializeUiDocument(doc)).toBe(before);
+  });
+
+  it("changing the type rewrites only the type key", () => {
+    const { doc, block } = load();
+    updateActionType(block, 0, "command");
+    const out = serializeUiDocument(doc);
+    expect(out).toContain("  - type: command\n    data: entity.player.levelup 1,2\n    custom-key: keep-me\n");
+  });
+
+  it("move and remove splice the original nodes", () => {
+    const { doc, block } = load();
+    moveAction(block, 0, 1);
+    let out = serializeUiDocument(doc);
+    expect(out.indexOf("redirect")).toBeLessThan(out.indexOf("playsound"));
+    expect(out).toContain("custom-key: keep-me");
+    removeAction(block, 1); // the playsound action
+    out = serializeUiDocument(doc);
+    expect(out).not.toContain("playsound");
+    expect(readActions(block).length).toBe(2);
+  });
+
+  it("addAction appends a triple without touching existing items", () => {
+    const { doc, block } = load();
+    addAction(block, { type: "close", value: "" });
+    const out = serializeUiDocument(doc);
+    expect(out).toContain("  - type: playsound\n    data: entity.player.levelup 1,2\n    custom-key: keep-me\n");
+    expect(out).toContain("  - type: close\n    value: ''\n    name: ''\n");
+  });
+
+  it("removing the last action removes the actions key", () => {
+    const doc = parseUiDocument("blocks:\n- type: block\n  actions:\n  - type: close\n    value: x\n");
+    const block = new PageModel(doc).blocks()[0];
+    removeAction(block, 0);
+    expect(block.section("actions")).toBeUndefined();
   });
 });
 

@@ -27,32 +27,32 @@ import { PropertiesPanel } from "./PropertiesPanel";
 import { TimelinePanel } from "./TimelinePanel";
 import { Toolbar } from "./Toolbar";
 
-function downloadText(fileName: string, text: string): void {
-  const blob = new Blob([text], { type: "text/yaml" });
+function downloadBlob(fileName: string, blob: Blob): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
   a.download = fileName;
   a.click();
-  URL.revokeObjectURL(url);
+  // Revoking synchronously can abort the download in some browsers (QA-F5).
+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
+function downloadText(fileName: string, text: string): void {
+  downloadBlob(fileName, new Blob([text], { type: "text/yaml" }));
 }
 
 function downloadBuffer(fileName: string, buf: ArrayBuffer): void {
-  const blob = new Blob([buf], { type: "application/zip" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = fileName;
-  a.click();
-  URL.revokeObjectURL(url);
+  downloadBlob(fileName, new Blob([buf], { type: "application/zip" }));
 }
 
 export function EditorShell() {
   const store = useEditorStore();
   const page = useActivePage();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const dragDepth = useRef(0);
   const [dragOver, setDragOver] = useState(false);
   const [loadingSamples, setLoadingSamples] = useState(false);
+  const [notices, setNotices] = useState<string[]>([]);
 
   // Restore the previous session once, then autosave on every change.
   useEffect(() => {
@@ -62,19 +62,32 @@ export function EditorShell() {
 
   const openFiles = useCallback(
     async (files: FileList | File[]) => {
+      // One broken file must not abort the rest and never fails silently
+      // (QA-A4/QA-E8/QA-G5).
+      const errors: string[] = [];
       for (const file of Array.from(files)) {
-        if (/\.(yml|yaml)$/i.test(file.name)) {
-          store.openYamlFile(file.name, await file.text());
-        } else if (/\.png$/i.test(file.name)) {
-          store.openImageFile(
-            file.name,
-            URL.createObjectURL(file),
-            await file.arrayBuffer(),
+        try {
+          if (/\.(yml|yaml)$/i.test(file.name)) {
+            store.openYamlFile(file.name, await file.text());
+          } else if (/\.png$/i.test(file.name)) {
+            store.openImageFile(
+              file.name,
+              URL.createObjectURL(file),
+              await file.arrayBuffer(),
+            );
+          } else if (/\.zip$/i.test(file.name)) {
+            const zipErrors = await store.importZip(await file.arrayBuffer());
+            errors.push(...zipErrors.map((m) => `${file.name}: ${m}`));
+          } else {
+            errors.push(`${file.name}: unsupported file type — use .yml, .png or .zip`);
+          }
+        } catch (err) {
+          errors.push(
+            `${file.name}: ${err instanceof Error ? err.message : String(err)}`,
           );
-        } else if (/\.zip$/i.test(file.name)) {
-          await store.importZip(await file.arrayBuffer());
         }
       }
+      if (errors.length > 0) setNotices((n) => [...n, ...errors]);
     },
     [store],
   );
@@ -91,6 +104,11 @@ export function EditorShell() {
     setLoadingSamples(true);
     try {
       await loadSampleWorkspace();
+    } catch (err) {
+      setNotices((n) => [
+        ...n,
+        `Failed to load the sample UI: ${err instanceof Error ? err.message : String(err)}`,
+      ]);
     } finally {
       setLoadingSamples(false);
     }
@@ -101,19 +119,25 @@ export function EditorShell() {
   return (
     <div
       className="flex h-screen flex-col bg-[#0b0c0e] text-zinc-200"
-      onDragOver={(e) => {
+      onDragEnter={(e) => {
         e.preventDefault();
+        dragDepth.current++;
         setDragOver(true);
       }}
-      onDragLeave={() => setDragOver(false)}
+      onDragOver={(e) => e.preventDefault()}
+      onDragLeave={() => {
+        dragDepth.current = Math.max(0, dragDepth.current - 1);
+        if (dragDepth.current === 0) setDragOver(false);
+      }}
       onDrop={async (e) => {
         e.preventDefault();
+        dragDepth.current = 0;
         setDragOver(false);
         await openFiles(e.dataTransfer.files);
       }}
     >
-      {/* Top bar */}
-      <header className="flex h-12 shrink-0 items-center gap-3 border-b border-zinc-800 bg-[#101114] px-4">
+      {/* Top bar — wraps below 1024px so the GUI/HUD toggle stays reachable (QA-F2) */}
+      <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-zinc-800 bg-[#101114] px-4 py-1">
         <div className="flex items-center gap-2">
           <div className="grid h-6 w-6 place-items-center rounded bg-gradient-to-br from-amber-400 to-orange-600 text-[11px] font-black text-black">
             U
@@ -142,19 +166,35 @@ export function EditorShell() {
             <Button
               size="sm"
               variant="outline"
-              onClick={() =>
-                downloadText(
-                  `${store.activePage}.yml`,
-                  serializePage(store.pages[store.activePage!]),
-                )
-              }
+              onClick={() => {
+                try {
+                  downloadText(
+                    `${store.activePage}.yml`,
+                    serializePage(store.pages[store.activePage!]),
+                  );
+                } catch (err) {
+                  setNotices((n) => [
+                    ...n,
+                    `Export failed: ${err instanceof Error ? err.message : String(err)}`,
+                  ]);
+                }
+              }}
             >
               Export .yml
             </Button>
             <Button
               size="sm"
               variant="outline"
-              onClick={async () => downloadBuffer("ultimateui-package.zip", await store.exportZip())}
+              onClick={async () => {
+                try {
+                  downloadBuffer("ultimateui-package.zip", await store.exportZip());
+                } catch (err) {
+                  setNotices((n) => [
+                    ...n,
+                    `Export failed: ${err instanceof Error ? err.message : String(err)}`,
+                  ]);
+                }
+              }}
             >
               Export .zip
             </Button>
@@ -200,6 +240,27 @@ export function EditorShell() {
         </div>
       </header>
 
+      {/* File open / import problems (QA-A4, QA-E8) */}
+      {notices.length > 0 && (
+        <div
+          role="alert"
+          data-testid="file-notices"
+          className="flex shrink-0 items-start gap-3 border-b border-red-900/60 bg-red-950/40 px-4 py-2 text-xs text-red-200"
+        >
+          <div className="flex-1 space-y-0.5">
+            {notices.map((n, i) => (
+              <div key={i}>{n}</div>
+            ))}
+          </div>
+          <button
+            className="shrink-0 rounded px-2 py-0.5 text-red-300 hover:bg-red-900/40 hover:text-red-100"
+            onClick={() => setNotices([])}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Page tabs */}
       {pageNames.length > 0 && (
         <div className="flex h-9 shrink-0 items-center gap-1 border-b border-zinc-800 bg-[#0d0e11] px-3">
@@ -242,9 +303,14 @@ export function EditorShell() {
               <div className="max-w-md text-center">
                 <h1 className="mb-2 text-xl font-semibold text-zinc-100">No page loaded</h1>
                 <p className="mb-6 text-sm text-zinc-400">
-                  Open UltimateUI <code className="text-zinc-300">.yml</code> pages and{" "}
-                  <code className="text-zinc-300">.png</code> images (or drag &amp; drop them
-                  anywhere), or load the bundled sample UI package.
+                  {/* explicit spaces: the compiler strips the whitespace after
+                      the inline <code> elements (QA-F4 ".pngimages") */}
+                  Open UltimateUI <code className="text-zinc-300">.yml</code>
+                  {" pages and "}
+                  <code className="text-zinc-300">.png</code>
+                  {" images, or "}
+                  <code className="text-zinc-300">.zip</code>
+                  {" packages (or drag & drop them anywhere) — or load the bundled sample UI."}
                 </p>
                 <div className="flex justify-center gap-3">
                   <Button onClick={() => fileInputRef.current?.click()}>Open files…</Button>
@@ -258,7 +324,7 @@ export function EditorShell() {
           {dragOver && (
             <div className="pointer-events-none absolute inset-0 z-50 grid place-items-center border-2 border-dashed border-sky-400/70 bg-sky-500/10">
               <span className="rounded bg-black/70 px-4 py-2 text-sm text-sky-200">
-                Drop .yml pages / .png images to open
+                Drop .yml pages, .png images or .zip packages to open
               </span>
             </div>
           )}

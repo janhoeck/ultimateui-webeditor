@@ -59,6 +59,9 @@ export type TrackName = (typeof ANIMATION_TRACKS)[number];
 export interface PositionKeyValue {
   x: number;
   y: number;
+  /** Plugin's additive offsets — preserved on read/rewrite (QA-B10). */
+  addx?: number;
+  addy?: number;
 }
 
 export interface ScaleKeyValue {
@@ -125,10 +128,13 @@ function readKeyframe(track: TrackName, tick: number, node: UNode): Keyframe | u
       interpolation = normalizeInterpolation(String(interpNode.value));
     }
     if (track === "position") {
-      value = {
+      const pos: PositionKeyValue = {
         x: scalarNumber(getChild(node, "x")),
         y: scalarNumber(getChild(node, "y")),
       };
+      if (getChild(node, "addx") !== undefined) pos.addx = scalarNumber(getChild(node, "addx"));
+      if (getChild(node, "addy") !== undefined) pos.addy = scalarNumber(getChild(node, "addy"));
+      value = pos;
     } else if (track === "scale") {
       value = {
         offsetX: scalarNumber(getChild(node, "offsetX") ?? getChild(node, "x")),
@@ -137,7 +143,9 @@ function readKeyframe(track: TrackName, tick: number, node: UNode): Keyframe | u
         height: scalarNumber(getChild(node, "height")),
       };
     } else {
-      value = scalarNumber(getChild(node, "value"));
+      // A missing opacity value means the plugin default 255 — not 0, which
+      // would clamp to the invisible floor 5 (QA-C7).
+      value = scalarNumber(getChild(node, "value"), track === "opacity" ? 255 : 0);
       if (track === "opacity") value = clampOpacityValue(value);
     }
   } else if (isScalar(node)) {
@@ -216,6 +224,10 @@ function keyframeNode(
         { key: uscalar("y", "str"), value: uscalar(v.y, "float") },
       ],
     };
+    if (v.addx !== undefined)
+      map.entries.push({ key: uscalar("addx", "str"), value: uscalar(v.addx, "float") });
+    if (v.addy !== undefined)
+      map.entries.push({ key: uscalar("addy", "str"), value: uscalar(v.addy, "float") });
     if (!linear)
       map.entries.push({
         key: uscalar("interpolation", "str"),
@@ -279,7 +291,11 @@ export function setAnimationKeyframe(
   const trackMap = ensureMapChild(keyframes, track);
   const node = keyframeNode(track, value, normalizeInterpolation(interpolation));
   const key = String(clamped);
-  const existing = trackMap.entries.find((e) => String(e.key.value) === key);
+  // Match ticks numerically ('7.0' == 7, '450' == 400) and keep the original
+  // key node — string matching would insert a duplicate entry (QA-B3).
+  const existing = trackMap.entries.find(
+    (e) => clampTick(parseFloat(String(e.key.value))) === clamped,
+  );
   if (existing) {
     existing.value = node;
     return;
@@ -304,15 +320,30 @@ export function removeAnimationKeyframe(
   if (!isMap(keyframes)) return;
   const trackNode = getChild(keyframes, track);
   if (!isMap(trackNode)) return;
-  const key = String(clampTick(tick));
-  const idx = trackNode.entries.findIndex((e) => String(e.key.value) === key);
-  if (idx >= 0) trackNode.entries.splice(idx, 1);
-  // prune when no track has keyframes left
-  const anyLeft = ANIMATION_TRACKS.some((t) => {
-    const n = getChild(keyframes, t);
-    return isMap(n) && n.entries.length > 0;
-  });
-  if (!anyLeft) {
+  // Numeric matching (QA-B3): the UI addresses keyframes by their CLAMPED
+  // tick, so a hand-authored '450' key (read as tick 400) is deletable; all
+  // entries clamping to the same tick are duplicates of one keyframe.
+  const target = clampTick(tick);
+  let removed = false;
+  for (let i = trackNode.entries.length - 1; i >= 0; i--) {
+    if (clampTick(parseFloat(String(trackNode.entries[i].key.value))) === target) {
+      trackNode.entries.splice(i, 1);
+      removed = true;
+    }
+  }
+  if (!removed) return;
+  // Prune conservatively (QA-B3): drop the emptied track map, then the
+  // keyframes container once it is empty — but keep `delay` and unknown
+  // sibling keys; only an entirely empty editor_animation goes away.
+  if (trackNode.entries.length === 0) {
+    const tIdx = keyframes.entries.findIndex((e) => String(e.key.value) === track);
+    if (tIdx >= 0) keyframes.entries.splice(tIdx, 1);
+  }
+  if (keyframes.entries.length === 0) {
+    const kIdx = anim.entries.findIndex((e) => String(e.key.value) === "keyframes");
+    if (kIdx >= 0) anim.entries.splice(kIdx, 1);
+  }
+  if (anim.entries.length === 0) {
     const animIdx = block.node.entries.findIndex(
       (e) => String(e.key.value) === "editor_animation",
     );

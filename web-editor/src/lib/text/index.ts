@@ -65,9 +65,12 @@ const TAG_RES: [RegExp, (m: RegExpExecArray, ctx: Ctx) => void][] = [
     /^<\/#([0-9a-fA-F]{6})>/,
     (m, ctx) => {
       ctx.flush();
+      // A close tag without an open <#hex> is ignored — it must never
+      // retroactively repaint earlier spans (QA-C4).
+      if (ctx.gradientStart === undefined) return;
       const to = m[1].toLowerCase();
       // Apply the gradient to every span emitted since the opening color tag.
-      for (let i = ctx.gradientStart ?? 0; i < ctx.spans.length; i++) {
+      for (let i = ctx.gradientStart; i < ctx.spans.length; i++) {
         if (ctx.spans[i].color) ctx.spans[i].gradientTo = to;
       }
       ctx.state.color = to;
@@ -75,45 +78,64 @@ const TAG_RES: [RegExp, (m: RegExpExecArray, ctx: Ctx) => void][] = [
     },
   ],
   [
-    /^<font:([^>]+)>/,
+    // MiniMessage tags are case-insensitive (QA-C8)
+    /^<font:([^>]+)>/i,
     (m, ctx) => {
       ctx.flush();
       ctx.state.font = m[1];
     },
   ],
   [
-    /^<\/?reset>/,
+    // close tag restores the default font (QA-C8)
+    /^<\/font>/i,
+    (_m, ctx) => {
+      ctx.flush();
+      ctx.state.font = undefined;
+    },
+  ],
+  [
+    /^<\/?reset>/i,
     (_m, ctx) => {
       ctx.flush();
       ctx.state = {};
     },
   ],
   [
-    /^<tooltip:([^>]*)>/,
+    /^<tooltip:([^>]*)>/i,
     (m, ctx) => {
       ctx.flush();
       ctx.state.tooltip = m[1];
     },
   ],
   [
-    /^<\/tooltip>/,
+    /^<\/tooltip>/i,
     (_m, ctx) => {
       ctx.flush();
       ctx.state.tooltip = undefined;
     },
   ],
   [
-    /^<link:([^>]*)>/,
+    /^<link:([^>]*)>/i,
     (m, ctx) => {
       ctx.flush();
       ctx.state.link = m[1];
     },
   ],
   [
-    /^<\/link>/,
+    /^<\/link>/i,
     (_m, ctx) => {
       ctx.flush();
       ctx.state.link = undefined;
+    },
+  ],
+  [
+    // BungeeCord hex chain: &x&f&f&5&5&f&f (QA-C8)
+    /^[&§][xX]((?:[&§][0-9a-fA-F]){6})/,
+    (m, ctx) => {
+      ctx.flush();
+      ctx.state.color = m[1].replace(/[&§]/g, "").toLowerCase();
+      ctx.state.bold = ctx.state.italic = undefined;
+      ctx.state.underline = ctx.state.strikethrough = ctx.state.obfuscated = undefined;
     },
   ],
   [

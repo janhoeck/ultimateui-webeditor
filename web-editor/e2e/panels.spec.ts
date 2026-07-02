@@ -25,8 +25,8 @@ test.describe("properties panel", () => {
     // the panel's center is covered by other elements: click its corner
     await page.getByTestId("el-0").click({ position: { x: 8, y: 8 } });
     await expect(page.getByTestId("selection-box-0")).toBeVisible(); // rounded panel, file opacity 106
-    expect(await propValue(page, "Opacity")).toBe("42");
-    const opacity = page.getByLabel("Opacity", { exact: true });
+    expect(await propValue(page, "Opacity (0-100)")).toBe("42");
+    const opacity = page.getByLabel("Opacity (0-100)", { exact: true });
     await opacity.fill("100");
     await opacity.press("Enter");
     await expect(page.getByTestId("el-0")).toHaveCSS("opacity", "1");
@@ -58,6 +58,9 @@ test.describe("properties panel", () => {
     // unlock via the Properties switch and verify it is editable again
     await page.getByLabel("Locked", { exact: true }).click();
     await expect(page.getByTestId("scale-handle-se")).toBeVisible();
+    // arrow keys must not fire while the panel switch keeps focus (QA-D3):
+    // click the element to move focus back to the canvas first
+    await selectElement(page, "27");
     await page.keyboard.press("ArrowRight");
     await expect(page.getByLabel("X", { exact: true })).toHaveValue("490.0");
   });

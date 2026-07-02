@@ -38,6 +38,17 @@ describe("workspace zip import/export", () => {
     expect(Object.keys(ws.images)).toEqual(["crafting"]);
   });
 
+  it("QA-A4: filters __MACOSX and dot-file junk entries", async () => {
+    const zip = new JSZip();
+    zip.file("pages/profile.yml", PROFILE);
+    zip.file("__MACOSX/pages/._profile.yml", "junk");
+    zip.file("pages/.DS_Store", "junk");
+    zip.file(".hidden/pages/sneaky.yml", "name: sneaky\n");
+    const ws = await importWorkspaceZip(await zip.generateAsync({ type: "arraybuffer" }));
+    expect(Object.keys(ws.pages)).toEqual(["profile"]);
+    expect(ws.errors).toEqual([]);
+  });
+
   it("round-trips through export byte-identically for yaml", async () => {
     const ws = await importWorkspaceZip(await buildZip());
     const out = await exportWorkspaceZip(ws);

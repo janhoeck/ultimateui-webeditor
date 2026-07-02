@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { PropertiesPanel } from "@/components/editor/PropertiesPanel";
 import { LayersPanel } from "@/components/editor/LayersPanel";
 import { serializeUiDocument } from "@/lib/uiyaml";
@@ -24,7 +24,7 @@ describe("PropertiesPanel", () => {
     expect((screen.getByLabelText("X") as HTMLInputElement).value).toBe("94.0");
     expect((screen.getByLabelText("Y") as HTMLInputElement).value).toBe("209.0");
     expect((screen.getByLabelText("Width") as HTMLInputElement).value).toBe("463.0");
-    expect((screen.getByLabelText("Opacity") as HTMLInputElement).value).toBe("42");
+    expect((screen.getByLabelText("Opacity (0-100)") as HTMLInputElement).value).toBe("42");
   });
 
   it("commits a numeric edit on Enter (undoable)", () => {
@@ -54,11 +54,85 @@ describe("PropertiesPanel", () => {
     const name = setup();
     useEditorStore.getState().setSelection(["0"]);
     render(<PropertiesPanel />);
-    const opacity = screen.getByLabelText("Opacity") as HTMLInputElement;
+    const opacity = screen.getByLabelText("Opacity (0-100)") as HTMLInputElement;
     fireEvent.change(opacity, { target: { value: "50" } });
     fireEvent.keyDown(opacity, { key: "Enter" });
     const page = new PageModel(useEditorStore.getState().pages[name]);
     expect(page.blocks()[0].opacity()).toBe(128);
+  });
+
+  it("QA-A2: rejects garbage in numeric fields and flags the input", () => {
+    const name = setup();
+    useEditorStore.getState().setSelection(["0"]);
+    render(<PropertiesPanel />);
+    const before = serializeUiDocument(useEditorStore.getState().pages[name]);
+    const x = screen.getByLabelText("X") as HTMLInputElement;
+    fireEvent.change(x, { target: { value: "abc" } });
+    fireEvent.keyDown(x, { key: "Enter" });
+    // nothing written to the document
+    expect(serializeUiDocument(useEditorStore.getState().pages[name])).toBe(before);
+    expect(useEditorStore.getState().canUndo()).toBe(false);
+    // field is visibly flagged, text preserved for correction
+    expect(x).toHaveAttribute("aria-invalid", "true");
+    expect(x.value).toBe("abc");
+    // Escape reverts to the model value and clears the flag
+    fireEvent.keyDown(x, { key: "Escape" });
+    expect(x.value).toBe("94.0");
+    expect(x).not.toHaveAttribute("aria-invalid");
+  });
+
+  it("QA-A2: rejects '-', '1.2.3' and empty; keeps expressions and placeholders", () => {
+    const name = setup();
+    useEditorStore.getState().setSelection(["0"]);
+    render(<PropertiesPanel />);
+    const before = serializeUiDocument(useEditorStore.getState().pages[name]);
+    const y = screen.getByLabelText("Y") as HTMLInputElement;
+    for (const bad of ["-", "1.2.3", " ", "5/0"]) {
+      fireEvent.change(y, { target: { value: bad } });
+      fireEvent.keyDown(y, { key: "Enter" });
+      expect(serializeUiDocument(useEditorStore.getState().pages[name])).toBe(before);
+      fireEvent.keyDown(y, { key: "Escape" });
+    }
+    const w = screen.getByLabelText("Width") as HTMLInputElement;
+    fireEvent.change(w, { target: { value: "%server_online% MIN=1,MAX=20,DEFAULT=20%" } });
+    fireEvent.keyDown(w, { key: "Enter" });
+    expect(serializeUiDocument(useEditorStore.getState().pages[name])).toContain(
+      "%server_online% MIN=1,MAX=20,DEFAULT=20%",
+    );
+  });
+
+  it("QA-E5: opacity rejects '50abc' instead of committing 50", () => {
+    const name = setup();
+    useEditorStore.getState().setSelection(["0"]);
+    render(<PropertiesPanel />);
+    const before = serializeUiDocument(useEditorStore.getState().pages[name]);
+    const opacity = screen.getByLabelText("Opacity (0-100)") as HTMLInputElement;
+    fireEvent.change(opacity, { target: { value: "50abc" } });
+    fireEvent.keyDown(opacity, { key: "Enter" });
+    expect(serializeUiDocument(useEditorStore.getState().pages[name])).toBe(before);
+    expect(opacity).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("QA-E2: a color-picker drag is a single undo transaction", () => {
+    const name = setup();
+    useEditorStore.getState().setSelection(["0"]);
+    render(<PropertiesPanel />);
+    const picker = screen.getByLabelText("Color picker") as HTMLInputElement;
+    // native pickers fire change per pixel of drag
+    fireEvent.change(picker, { target: { value: "#ff0000" } });
+    fireEvent.change(picker, { target: { value: "#ff5500" } });
+    fireEvent.change(picker, { target: { value: "#ff8800" } });
+    fireEvent.blur(picker);
+    const page = new PageModel(useEditorStore.getState().pages[name]);
+    expect(page.blocks()[0].colorHex()).toBe("ff8800");
+    const s = useEditorStore.getState();
+    expect(s.canUndo()).toBe(true);
+    s.undo();
+    // ONE undo restores the original color — the drag was one entry
+    expect(new PageModel(useEditorStore.getState().pages[name]).blocks()[0].colorHex()).toBe(
+      "000000",
+    );
+    expect(useEditorStore.getState().canUndo()).toBe(false);
   });
 
   it("edits the color and keeps rounded corners in sync", () => {
@@ -95,6 +169,30 @@ describe("LayersPanel", () => {
     const page = new PageModel(useEditorStore.getState().pages[name]);
     expect(page.blocks()[26].layer()).toBeGreaterThan(7);
     expect(useEditorStore.getState().canUndo()).toBe(true);
+  });
+
+  it("QA-E3: reordering same-layer blocks works via document order", () => {
+    useEditorStore.getState().closeAll();
+    const name = useEditorStore
+      .getState()
+      .openYamlFile(
+        "pages/z.yml",
+        "blocks:\n- type: block\n  id: a\n- type: block\n  id: b\n- type: block\n  id: c\n",
+      );
+    useEditorStore.getState().setActivePage(name);
+    render(<LayersPanel />);
+    // rows are top-first; all layers 0 → document order c, b, a
+    let rows = screen.getAllByTestId(/layer-row-/);
+    expect(rows.map((r) => r.textContent)).toEqual(["c0", "b0", "a0"]);
+    // move the bottom-most (a) up over b
+    fireEvent.click(within(rows[2]).getByTitle("Move up"));
+    rows = screen.getAllByTestId(/layer-row-/);
+    expect(rows.map((r) => r.textContent)).toEqual(["c0", "a0", "b0"]);
+    expect(useEditorStore.getState().canUndo()).toBe(true);
+    // undo restores the original order
+    act(() => useEditorStore.getState().undo());
+    rows = screen.getAllByTestId(/layer-row-/);
+    expect(rows.map((r) => r.textContent)).toEqual(["c0", "b0", "a0"]);
   });
 
   it("toggles visibility", () => {

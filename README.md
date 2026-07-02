@@ -5,7 +5,7 @@ Minecraft plugin interfaces. It reads and writes the exact same `contents/` `.ym
 plugin's in-game editor, with a **lossless round-trip**: files load, render, edit, and re-save
 byte-for-byte compatible with what the plugin itself would produce.
 
-![Next.js 16](https://img.shields.io/badge/Next.js-16-black) ![tests](https://img.shields.io/badge/tests-195%20passing-brightgreen)
+![Next.js 16](https://img.shields.io/badge/Next.js-16-black) ![tests](https://img.shields.io/badge/tests-300%2B%20passing-brightgreen)
 
 ## Running
 
@@ -13,7 +13,7 @@ byte-for-byte compatible with what the plugin itself would produce.
 cd web-editor
 npm install
 npm run dev          # http://localhost:3000
-npm test             # vitest suite (195 tests)
+npm test             # vitest suite (300+ tests)
 npm run build        # static production build
 ```
 
@@ -65,7 +65,7 @@ web-editor/                 the Next.js app
   src/lib/render/           layout math (transforms, layers, opacity), easing, snapping
   src/store/                zustand store, undo/redo, persistence
   src/components/editor/    canvas, tools, panels, dialogs
-  test/                     195 tests incl. byte-identical golden round-trips
+  test/                     unit tests incl. byte-identical golden round-trips
 docs/superpowers/specs/     design document
 ```
 

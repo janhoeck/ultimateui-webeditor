@@ -116,3 +116,84 @@ describe("flattenPage", () => {
     expect(child).toBeDefined();
   });
 });
+
+describe("QA-C2: component references inside children", () => {
+  const COMPONENT = [
+    "params:",
+    "  label: Default",
+    "blocks:",
+    "- type: text",
+    "  text: '{label}'",
+    "  x: 5.0",
+    "  y: 6.0",
+    "  width: 40.0",
+    "  height: 10.0",
+    "",
+  ].join("\n");
+
+  it("expands a `component:` reference nested in children", () => {
+    const page = new PageModel(
+      parseUiDocument(
+        [
+          "blocks:",
+          "- type: block",
+          "  x: 100.0",
+          "  y: 200.0",
+          "  width: 50.0",
+          "  height: 50.0",
+          "  children:",
+          "  - component: badge",
+          "    params:",
+          "      label: Hello",
+          "",
+        ].join("\n"),
+      ),
+    );
+    const els = flattenPage(page, undefined, undefined, { badge: COMPONENT });
+    // parent block + expanded text (not a default 20x20 placeholder block)
+    const text = els.find((e) => e.type === "text");
+    expect(text).toBeDefined();
+    expect(text!.text).toBe("Hello");
+    expect(text!.width).toBe(40);
+    expect(text!.locked).toBe(true); // render-only
+    // positioned relative to the parent
+    const at = applyMatrix(text!.matrix, 0, 0);
+    expect(at.x).toBeCloseTo(105);
+    expect(at.y).toBeCloseTo(206);
+    // its key is not editable/selectable as a real block
+    expect(page.blockByKey(text ? "0.children.0:c0" : "")).toBeUndefined();
+  });
+});
+
+describe("QA-C1: compact image group offset", () => {
+  it("renders compact type: image roots at file +29 X / +248 Y (plugin load offset)", () => {
+    const page = new PageModel(
+      parseUiDocument(
+        [
+          "blocks:",
+          "- type: image",
+          "  x: 100.0",
+          "  y: 200.0",
+          "  width: 50.0",
+          "  height: 50.0",
+          "  image: banner",
+          "",
+        ].join("\n"),
+      ),
+    );
+    const els = flattenPage(page);
+    const p = applyMatrix(els[0].matrix, 0, 0);
+    expect(p.x).toBe(129);
+    expect(p.y).toBe(448);
+  });
+
+  it("does not shift non-image blocks", () => {
+    const page = new PageModel(
+      parseUiDocument(["blocks:", "- type: block", "  x: 100.0", "  y: 200.0", ""].join("\n")),
+    );
+    const els = flattenPage(page);
+    const p = applyMatrix(els[0].matrix, 0, 0);
+    expect(p.x).toBe(100);
+    expect(p.y).toBe(200);
+  });
+});

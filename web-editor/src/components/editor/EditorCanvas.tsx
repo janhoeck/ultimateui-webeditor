@@ -9,7 +9,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { BlockType } from "@/lib/model";
+import { BlockType, offsetRawCoord } from "@/lib/model";
+import { UScalarValue } from "@/lib/uiyaml";
 import {
   RenderElement,
   SnapRect,
@@ -27,7 +28,9 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import { isEditableEventTarget } from "@/lib/utils";
 import { useActivePage, useEditorStore } from "@/store/editor";
+import { isSpacePanning } from "./CanvasViewport";
 import { PageCanvas } from "./PageCanvas";
 
 interface DragState {
@@ -39,6 +42,11 @@ interface DragState {
     key: string;
     startX: number;
     startY: number;
+    /** Raw x/y at drag start — expressions must be offset, not overwritten (QA-A7). */
+    startXRaw: UScalarValue | undefined;
+    startYRaw: UScalarValue | undefined;
+    touchedX: boolean;
+    touchedY: boolean;
     /** Inverse of the parent linear transform (screen delta -> local delta). */
     invParent: ReturnType<typeof invertMatrix>;
     worldRect: SnapRect;
@@ -51,8 +59,17 @@ interface ScaleDrag {
   handle: string; // "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w"
   startX: number;
   startY: number;
+  /** Magnitudes; the sign (mirroring, spec A.8-9) is kept separately (QA-D4). */
   startW: number;
   startH: number;
+  signW: 1 | -1;
+  signH: 1 | -1;
+  startXRaw: UScalarValue | undefined;
+  startYRaw: UScalarValue | undefined;
+  startWRaw: UScalarValue | undefined;
+  startHRaw: UScalarValue | undefined;
+  touchedW: boolean;
+  touchedH: boolean;
   startClientX: number;
   startClientY: number;
   invMatrix: ReturnType<typeof invertMatrix>;
@@ -75,6 +92,22 @@ function worldRect(el: RenderElement): SnapRect {
 }
 
 const SNAP_THRESHOLD = 8;
+
+/** Path key of the copy duplicateBlockByKey just appended (QA-D6). */
+function appendedCopyKey(
+  page: NonNullable<ReturnType<typeof useActivePage>>,
+  sourceKey: string,
+): string {
+  const dot = sourceKey.lastIndexOf(".");
+  const prefix = dot >= 0 ? sourceKey.slice(0, dot + 1) : "";
+  const parentKey = sourceKey.includes(".children.")
+    ? sourceKey.slice(0, sourceKey.lastIndexOf(".children."))
+    : undefined;
+  const count = parentKey
+    ? (page.blockByKey(parentKey)?.children().length ?? 0)
+    : page.blocks().length;
+  return prefix + String(count - 1);
+}
 
 const HANDLES: { id: string; x: number; y: number; cursor: string }[] = [
   { id: "nw", x: 0, y: 0, cursor: "nwse-resize" },
@@ -152,7 +185,9 @@ export function EditorCanvas() {
             .filter((el) => !selectedKeys.has(el.key) && !el.editorHidden)
             .map(worldRect);
           const screen = page.screen();
-          const snap = computeSnap(movedRect, others, screen, SNAP_THRESHOLD);
+          // Snap threshold is in SCREEN pixels — divide by zoom so snapping
+          // feels the same at every zoom level (QA-D5).
+          const snap = computeSnap(movedRect, others, screen, SNAP_THRESHOLD / zoom);
           snapDx = snap.dx;
           snapDy = snap.dy;
           setGuides({
@@ -165,8 +200,13 @@ export function EditorCanvas() {
         for (const b of d.blocks) {
           const local = applyMatrixVector(b.invParent, dxScreen + snapDx, dyScreen + snapDy);
           const block = page.blockByKey(b.key);
-          block?.setX(Math.round(b.startX + local.x));
-          block?.setY(Math.round(b.startY + local.y));
+          if (!block) continue;
+          // Only write axes the drag actually moved; keep writing a touched
+          // axis so returning to the origin restores the start value.
+          if (Math.round(local.x) !== 0) b.touchedX = true;
+          if (Math.round(local.y) !== 0) b.touchedY = true;
+          if (b.touchedX) block.setXRaw(offsetRawCoord(b.startXRaw, b.startX, local.x));
+          if (b.touchedY) block.setYRaw(offsetRawCoord(b.startYRaw, b.startY, local.y));
         }
         store.touch();
       } else {
@@ -176,40 +216,43 @@ export function EditorCanvas() {
         const local = applyMatrixVector(d.invMatrix, dxScreen, dyScreen);
         let dw = 0;
         let dh = 0;
-        let dx = 0;
-        let dy = 0;
         if (d.handle.includes("e")) dw = local.x;
         if (d.handle.includes("s")) dh = local.y;
-        if (d.handle.includes("w")) {
-          dw = -local.x;
-          dx = local.x;
-        }
-        if (d.handle.includes("n")) {
-          dh = -local.y;
-          dy = local.y;
-        }
+        if (d.handle.includes("w")) dw = -local.x;
+        if (d.handle.includes("n")) dh = -local.y;
         if (e.shiftKey && d.handle.length === 2) {
           // proportional: match the dominant axis ratio
           const ratio = d.startW / Math.max(1, d.startH);
           if (Math.abs(dw) * 1 >= Math.abs(dh) * ratio) {
             const newW = Math.max(1, d.startW + dw);
-            const newH = newW / ratio;
-            dh = newH - d.startH;
-            if (d.handle.includes("n")) dy = -dh;
+            dh = newW / ratio - d.startH;
           } else {
             const newH = Math.max(1, d.startH + dh);
-            const newW = newH * ratio;
-            dw = newW - d.startW;
-            if (d.handle.includes("w")) dx = -dw;
+            dw = newH * ratio - d.startW;
           }
         }
         const w = Math.max(1, Math.round(d.startW + dw));
         const h = Math.max(1, Math.round(d.startH + dh));
-        block.setWidth(w);
-        block.setHeight(h);
-        if (dx !== 0 || dy !== 0 || d.handle.includes("w") || d.handle.includes("n")) {
-          block.setX(Math.round(d.startX + (d.handle.includes("w") ? d.startW - w : 0)));
-          block.setY(Math.round(d.startY + (d.handle.includes("n") ? d.startH - h : 0)));
+        // Only write dimensions this handle can change; re-apply the original
+        // sign so mirrored blocks stay mirrored (QA-D4); offset raw
+        // expressions instead of flattening them (QA-A7).
+        if (w !== Math.round(d.startW)) d.touchedW = true;
+        if (h !== Math.round(d.startH)) d.touchedH = true;
+        if (d.touchedW) {
+          block.setWidthRaw(
+            offsetRawCoord(d.startWRaw, d.signW * d.startW, d.signW * (w - d.startW)),
+          );
+        }
+        if (d.touchedH) {
+          block.setHeightRaw(
+            offsetRawCoord(d.startHRaw, d.signH * d.startH, d.signH * (h - d.startH)),
+          );
+        }
+        if (d.handle.includes("w") && d.touchedW) {
+          block.setXRaw(offsetRawCoord(d.startXRaw, d.startX, d.startW - w));
+        }
+        if (d.handle.includes("n") && d.touchedH) {
+          block.setYRaw(offsetRawCoord(d.startYRaw, d.startY, d.startH - h));
         }
         store.touch();
       }
@@ -224,11 +267,20 @@ export function EditorCanvas() {
       }
       endDragCleanup();
     };
+    // An interrupted drag (pointercancel) must not glue the block to the
+    // next pointer move (QA-D10).
+    const onCancel = () => {
+      if (!drag.current) return;
+      store.cancelEdit();
+      endDragCleanup();
+    };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
     return () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page?.doc, elements, endDragCleanup]);
@@ -237,10 +289,11 @@ export function EditorCanvas() {
   useEffect(() => {
     if (!page) return;
     const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
-
+      // Escape is non-destructive (cancel drag / deselect) and must work even
+      // when a panel switch has focus; text inputs stopPropagation themselves
+      // and popups that consume Escape call preventDefault.
       if (e.key === "Escape") {
+        if (e.defaultPrevented) return;
         if (drag.current) {
           store.cancelEdit();
           endDragCleanup();
@@ -251,6 +304,9 @@ export function EditorCanvas() {
         }
         return;
       }
+      // Destructive/editing shortcuts never fire from form controls or ARIA
+      // widgets (QA-D3).
+      if (isEditableEventTarget(e.target)) return;
       if (e.ctrlKey || e.metaKey) {
         const k = e.key.toLowerCase();
         if (k === "z" && !e.shiftKey) {
@@ -262,8 +318,13 @@ export function EditorCanvas() {
         } else if (k === "d") {
           e.preventDefault();
           store.beginEdit();
-          for (const key of store.selection) page.duplicateBlockByKey(key);
+          const copies: string[] = [];
+          for (const key of store.selection) {
+            if (page.duplicateBlockByKey(key)) copies.push(appendedCopyKey(page, key));
+          }
           store.commitEdit();
+          // Select the copies so the user drags the new blocks (QA-D6).
+          if (copies.length > 0) store.setSelection(copies);
         }
         return;
       }
@@ -275,8 +336,8 @@ export function EditorCanvas() {
         const removable = sel.filter((key) => !page.blockByKey(key)?.locked());
         if (removable.length === 0) return;
         store.beginEdit();
-        // remove deepest-first so indices stay valid
-        for (const key of [...removable].sort().reverse()) page.removeBlockByKey(key);
+        // numeric-descending order so indices stay valid (QA-A3)
+        page.removeBlocksByKeys(removable);
         store.commitEdit();
         store.clearSelection();
         return;
@@ -295,8 +356,12 @@ export function EditorCanvas() {
         for (const key of sel) {
           const block = page.blockByKey(key);
           if (!block || block.locked()) continue;
-          block.setX(block.x() + delta[0]);
-          block.setY(block.y() + delta[1]);
+          // Only touch the nudged axis; offset expressions instead of
+          // flattening them (QA-A7).
+          if (delta[0] !== 0)
+            block.setXRaw(offsetRawCoord(block.xRaw(), block.x(), delta[0]));
+          if (delta[1] !== 0)
+            block.setYRaw(offsetRawCoord(block.yRaw(), block.y(), delta[1]));
         }
         store.commitEdit();
       }
@@ -309,6 +374,11 @@ export function EditorCanvas() {
   const onCanvasPointerDown = useCallback(
     (e: ReactPointerEvent) => {
       if (!page || e.button !== 0) return;
+      // Space+drag pans the viewport — never also start a block drag or
+      // clear the selection (QA-D2).
+      if (isSpacePanning()) return;
+      // Clicking inside the inline text editor must not clear the selection (QA-D8).
+      if ((e.target as HTMLElement).tagName === "TEXTAREA") return;
       const blockEl = (e.target as HTMLElement).closest?.(
         "[data-block-key]",
       ) as HTMLElement | null;
@@ -327,11 +397,15 @@ export function EditorCanvas() {
           const current = useEditorStore.getState().selection;
           let next: string[];
           if (e.shiftKey) {
-            next = current.includes(key) ? current : [...current, key];
+            // shift-click toggles membership (QA-D6)
+            next = current.includes(key)
+              ? current.filter((k) => k !== key)
+              : [...current, key];
           } else {
             next = current.includes(key) ? current : [key];
           }
           store.setSelection(next);
+          if (e.shiftKey && !next.includes(key)) break; // deselected: no drag
           // Locked blocks are selectable (so they can be unlocked in the
           // Properties panel) but never draggable.
           const draggable = next.flatMap((k) => {
@@ -343,6 +417,10 @@ export function EditorCanvas() {
                 key: k,
                 startX: block.x(),
                 startY: block.y(),
+                startXRaw: block.xRaw(),
+                startYRaw: block.yRaw(),
+                touchedX: false,
+                touchedY: false,
                 invParent: invertMatrix(sel.parentMatrix),
                 worldRect: worldRect(sel),
               },
@@ -450,8 +528,12 @@ export function EditorCanvas() {
           transformOrigin: "0 0",
           pointerEvents: "none",
         };
+        // Scale handles only under the move/scale tools — under Fill/Picker/
+        // Zoom/Align a click near an edge must not resize (QA-D9).
         const single =
-          store.selection.length === 1 && store.tool !== "text" && !el.locked;
+          store.selection.length === 1 &&
+          (store.tool === "move" || store.tool === "scale") &&
+          !el.locked;
         return (
           <div key={key} data-testid={`selection-box-${key}`} style={style}>
             <div
@@ -477,14 +559,24 @@ export function EditorCanvas() {
                     const block = page.blockByKey(key);
                     if (!block) return;
                     store.beginEdit();
+                    const w0 = block.width();
+                    const h0 = block.height();
                     drag.current = {
                       kind: "scale",
                       key,
                       handle: h.id,
                       startX: block.x(),
                       startY: block.y(),
-                      startW: Math.abs(block.width()),
-                      startH: Math.abs(block.height()),
+                      startW: Math.abs(w0),
+                      startH: Math.abs(h0),
+                      signW: w0 < 0 ? -1 : 1,
+                      signH: h0 < 0 ? -1 : 1,
+                      startXRaw: block.xRaw(),
+                      startYRaw: block.yRaw(),
+                      startWRaw: block.widthRaw(),
+                      startHRaw: block.heightRaw(),
+                      touchedW: false,
+                      touchedH: false,
                       startClientX: e.clientX,
                       startClientY: e.clientY,
                       invMatrix: invertMatrix(el.matrix),
@@ -561,31 +653,45 @@ export function EditorCanvas() {
         </ContextMenuItem>
         <ContextMenuItem onSelect={() => addBlockAt("text")}>New text</ContextMenuItem>
         <ContextMenuItem onSelect={() => addBlockAt("item")}>New item</ContextMenuItem>
-        {contextTarget.blockKey && (
-          <>
-            <ContextMenuSeparator />
-            <ContextMenuItem
-              onSelect={() => {
-                store.beginEdit();
-                page.duplicateBlockByKey(contextTarget.blockKey!);
-                store.commitEdit();
-              }}
-            >
-              Duplicate
-            </ContextMenuItem>
-            <ContextMenuItem
-              variant="destructive"
-              onSelect={() => {
-                store.beginEdit();
-                page.removeBlockByKey(contextTarget.blockKey!);
-                store.commitEdit();
-                store.clearSelection();
-              }}
-            >
-              Delete
-            </ContextMenuItem>
-          </>
-        )}
+        {contextTarget.blockKey &&
+          (() => {
+            const target = page.blockByKey(contextTarget.blockKey);
+            const locked = target?.locked() ?? false;
+            return (
+              <>
+                <ContextMenuSeparator />
+                <ContextMenuItem
+                  disabled={!target}
+                  onSelect={() => {
+                    if (!target) return;
+                    store.beginEdit();
+                    const copy = page.duplicateBlockByKey(contextTarget.blockKey!);
+                    store.commitEdit();
+                    if (copy) {
+                      store.setSelection([appendedCopyKey(page, contextTarget.blockKey!)]);
+                    }
+                  }}
+                >
+                  Duplicate
+                </ContextMenuItem>
+                <ContextMenuItem
+                  variant="destructive"
+                  // locked blocks are protected from deletion until unlocked
+                  // (QA-A6: right-click must not bypass the lock)
+                  disabled={!target || locked}
+                  onSelect={() => {
+                    if (!target || target.locked()) return;
+                    store.beginEdit();
+                    page.removeBlockByKey(contextTarget.blockKey!);
+                    store.commitEdit();
+                    store.clearSelection();
+                  }}
+                >
+                  {locked ? "Delete (locked)" : "Delete"}
+                </ContextMenuItem>
+              </>
+            );
+          })()}
       </ContextMenuContent>
     </ContextMenu>
   );

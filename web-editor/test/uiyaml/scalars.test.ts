@@ -74,6 +74,23 @@ describe("float formatting (Java Double.toString compatibility)", () => {
     expect(formatFloat(201.09336880956417)).toBe("201.09336880956417");
     expect(formatFloat(405.5)).toBe("405.5");
   });
+  it("QA-G3: exponent-range floats stay floats on reload (dot in mantissa)", () => {
+    expect(formatFloat(1e21)).toBe("1.0E21");
+    expect(formatFloat(1e-7)).toBe("1.0E-7");
+    expect(formatFloat(-1.5e-9)).toBe("-1.5E-9");
+    expect(formatFloat(1.25e22)).toBe("1.25E22");
+    // must re-resolve as float, not string
+    expect(classifyPlainScalar(formatFloat(1e21))).toEqual({ kind: "float", value: 1e21 });
+    expect(classifyPlainScalar(formatFloat(1e-7))).toEqual({ kind: "float", value: 1e-7 });
+  });
+  it("QA-G3: negative zero emits as a float token", () => {
+    expect(formatFloat(-0)).toBe("-0.0");
+    expect(classifyPlainScalar("-0.0").kind).toBe("float");
+  });
+  it("QA-G3: huge integers avoid exponent notation", () => {
+    expect(formatScalarValue("int", 1e21)).toBe("1000000000000000000000");
+    expect(classifyPlainScalar("1000000000000000000000").kind).toBe("int");
+  });
 });
 
 describe("string quoting (SnakeYAML emitter rules)", () => {

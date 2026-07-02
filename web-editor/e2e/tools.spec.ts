@@ -145,4 +145,17 @@ test.describe("context menu", () => {
     await page.getByRole("menuitem", { name: "Delete" }).click();
     await expect(page.locator("[data-block-key]")).toHaveCount(4);
   });
+
+  test("QA-A6: context-menu Delete cannot remove a locked element", async ({ page }) => {
+    await openStatsLevel(page);
+    // lock el-2 via the Properties panel switch
+    await selectElement(page, "2");
+    await page.getByLabel("Locked").click();
+    await page.getByTestId("el-2").click({ button: "right" });
+    const del = page.getByRole("menuitem", { name: /Delete/ });
+    await expect(del).toBeVisible();
+    await expect(del).toHaveAttribute("data-disabled", "");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-block-key]")).toHaveCount(4);
+  });
 });

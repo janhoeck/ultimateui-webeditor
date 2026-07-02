@@ -4,7 +4,6 @@ import {
   PointerEvent as ReactPointerEvent,
   MouseEvent as ReactMouseEvent,
   ReactNode,
-  WheelEvent as ReactWheelEvent,
   useCallback,
   useEffect,
   useRef,
@@ -22,6 +21,15 @@ export interface CanvasViewportProps {
 const MIN_ZOOM = 0.05;
 const MAX_ZOOM = 6;
 
+// Space-pan state is module-scoped so the canvas tools can suppress block
+// drags while a space+drag pan is active (QA-D2).
+let spaceHeld = false;
+
+/** Whether the space bar is held (pan mode). */
+export function isSpacePanning(): boolean {
+  return spaceHeld;
+}
+
 /**
  * Zoom/pan container: wheel zooms towards the pointer, middle-mouse (or
  * space+left) drag pans, Zoom tool clicks step in/out. Viewport state lives
@@ -36,10 +44,14 @@ export function CanvasViewport({
   const outerRef = useRef<HTMLDivElement>(null);
   const view = useEditorStore((s) => s.viewport);
   const setViewport = useEditorStore((s) => s.setViewport);
-  const dragRef = useRef<{ startX: number; startY: number; panX: number; panY: number } | null>(
-    null,
-  );
-  const spaceDown = useRef(false);
+  const dragRef = useRef<{
+    startX: number;
+    startY: number;
+    panX: number;
+    panY: number;
+    moved: boolean;
+  } | null>(null);
+  const suppressClick = useRef(false);
 
   // Fit content to the viewport on mount.
   useEffect(() => {
@@ -58,16 +70,23 @@ export function CanvasViewport({
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
-      if (e.code === "Space") spaceDown.current = true;
+      if (e.code === "Space") spaceHeld = true;
     };
     const up = (e: KeyboardEvent) => {
-      if (e.code === "Space") spaceDown.current = false;
+      if (e.code === "Space") spaceHeld = false;
+    };
+    // Alt+Tab while holding space must not leave pan mode stuck (QA-D10).
+    const blur = () => {
+      spaceHeld = false;
     };
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
+    window.addEventListener("blur", blur);
     return () => {
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
+      window.removeEventListener("blur", blur);
+      spaceHeld = false;
     };
   }, []);
 
@@ -90,40 +109,68 @@ export function CanvasViewport({
     [setViewport],
   );
 
-  const onWheel = useCallback(
-    (e: ReactWheelEvent) => {
+  // Native non-passive wheel listener: React's onWheel is passive, so its
+  // preventDefault is a no-op and ctrl+wheel fires browser page-zoom (QA-D1).
+  useEffect(() => {
+    const outer = outerRef.current;
+    if (!outer) return;
+    const handler = (e: WheelEvent) => {
       e.preventDefault();
-      zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.0015));
-    },
-    [zoomAt],
-  );
+      // Firefox line-mode wheel deltas are in lines, not pixels (≈33px each).
+      const deltaY = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+      zoomAt(e.clientX, e.clientY, Math.exp(-deltaY * 0.0015));
+    };
+    outer.addEventListener("wheel", handler, { passive: false });
+    return () => outer.removeEventListener("wheel", handler);
+  }, [zoomAt]);
 
   const onPointerDown = useCallback((e: ReactPointerEvent) => {
-    const panButton = e.button === 1 || (e.button === 0 && spaceDown.current);
+    const panButton = e.button === 1 || (e.button === 0 && spaceHeld);
     if (!panButton) return;
     e.preventDefault();
     const v = useEditorStore.getState().viewport;
-    dragRef.current = { startX: e.clientX, startY: e.clientY, panX: v.panX, panY: v.panY };
+    dragRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      panX: v.panX,
+      panY: v.panY,
+      moved: false,
+    };
+    // Keep the pan alive when the pointer leaves the viewport (QA-D7).
+    outerRef.current?.setPointerCapture?.(e.pointerId);
   }, []);
 
   const onPointerMove = useCallback(
     (e: ReactPointerEvent) => {
       const drag = dragRef.current;
       if (!drag) return;
-      setViewport({
-        panX: drag.panX + (e.clientX - drag.startX),
-        panY: drag.panY + (e.clientY - drag.startY),
-      });
+      const dx = e.clientX - drag.startX;
+      const dy = e.clientY - drag.startY;
+      if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+      setViewport({ panX: drag.panX + dx, panY: drag.panY + dy });
     },
     [setViewport],
   );
 
-  const endDrag = useCallback(() => {
+  const endDrag = useCallback((e?: ReactPointerEvent) => {
+    if (dragRef.current?.moved) suppressClick.current = true;
     dragRef.current = null;
+    if (e) {
+      try {
+        outerRef.current?.releasePointerCapture?.(e.pointerId);
+      } catch {
+        // capture may already be gone
+      }
+    }
   }, []);
 
   const onClick = useCallback(
     (e: ReactMouseEvent) => {
+      // Releasing a pan is not a click: no selection clear, no zoom step (QA-D7).
+      if (suppressClick.current) {
+        suppressClick.current = false;
+        return;
+      }
       const tool = useEditorStore.getState().tool;
       if (tool === "zoom") {
         zoomAt(e.clientX, e.clientY, e.altKey ? 0.8 : 1.25);
@@ -149,11 +196,10 @@ export function CanvasViewport({
       ref={outerRef}
       data-testid="canvas-viewport"
       className="relative h-full w-full overflow-hidden bg-[#101114] [background-image:radial-gradient(#1c1e24_1px,transparent_1px)] [background-size:24px_24px]"
-      onWheel={onWheel}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
-      onPointerLeave={endDrag}
+      onPointerCancel={endDrag}
       onClick={onClick}
       onContextMenu={onContextMenu}
     >

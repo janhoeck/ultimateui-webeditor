@@ -88,13 +88,25 @@ export function formatFloat(value: number): string {
   if (Number.isNaN(value)) return ".nan";
   if (value === Infinity) return ".inf";
   if (value === -Infinity) return "-.inf";
+  if (Object.is(value, -0)) return "-0.0";
   const s = String(value);
+  const exp = /^([-+]?\d+)(?:\.(\d+))?e([-+]?\d+)$/.exec(s);
+  if (exp) {
+    // JS exponent form ("1e+21", "1e-7") lacks the dot SnakeYAML 1.1's float
+    // regex requires — it would reload as a STRING (QA-G3). Normalize to the
+    // Java-style "1.0E21" / "1.0E-7" the plugin itself writes.
+    return `${exp[1]}.${exp[2] ?? "0"}E${exp[3].replace(/^\+/, "")}`;
+  }
   if (Number.isInteger(value) && !/[.eE]/.test(s)) return `${s}.0`;
   return s;
 }
 
 export function formatInt(value: number): string {
-  return String(Math.trunc(value));
+  const t = Math.trunc(value);
+  const s = String(t);
+  // Integers beyond ~1e21 stringify in exponent form, which SnakeYAML would
+  // reload as a string — expand via BigInt instead (QA-G3).
+  return /[eE]/.test(s) ? BigInt(t).toString() : s;
 }
 
 /** YAML printable-character check (YAML 1.1 c-printable). */

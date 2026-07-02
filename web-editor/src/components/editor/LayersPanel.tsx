@@ -61,17 +61,32 @@ export function LayersPanel() {
 
   if (!page) return null;
 
-  /** Move a row in z-order by giving it a layer just past its neighbor. */
+  /**
+   * Move a row in z-order. Distinct neighbor layers get a value strictly
+   * between them; when layer values tie (the default 0-0-0 case, where a
+   * midpoint is a no-op — QA-E3) the block is repositioned in DOCUMENT order
+   * instead, which is the tie-breaker the renderer uses.
+   */
   const moveZ = (row: Row, dir: "up" | "down") => {
     const pos = rows.findIndex((r) => r.key === row.key);
     const neighbor = rows[pos + (dir === "up" ? -1 : 1)];
     if (!neighbor) return;
     const beyond = rows[pos + (dir === "up" ? -2 : 2)];
     store.beginEdit();
-    const target = beyond
-      ? (neighbor.layer + beyond.layer) / 2
-      : neighbor.layer + (dir === "up" ? 1 : -1);
-    row.block.setLayer(target);
+    if (beyond && beyond.layer !== neighbor.layer) {
+      row.block.setLayer((neighbor.layer + beyond.layer) / 2);
+    } else if (!beyond && neighbor.layer !== row.layer) {
+      row.block.setLayer(neighbor.layer + (dir === "up" ? 1 : -1));
+    } else {
+      if (row.layer !== neighbor.layer) row.block.setLayer(neighbor.layer);
+      page.moveBlock(row.index, neighbor.index);
+      // document indices shifted: keep the moved row selected under its new key
+      if (store.selection.includes(row.key)) {
+        store.setSelection([String(neighbor.index)]);
+      } else if (store.selection.length > 0) {
+        store.clearSelection();
+      }
+    }
     store.commitEdit();
   };
 
@@ -106,7 +121,7 @@ export function LayersPanel() {
               <span className="font-mono text-[10px] text-zinc-600">{row.layer}</span>
               <button
                 title="Move up"
-                className="rounded p-0.5 text-zinc-500 opacity-0 hover:bg-zinc-800 hover:text-zinc-200 group-hover:opacity-100"
+                className="rounded p-0.5 text-zinc-500 opacity-0 hover:bg-zinc-800 hover:text-zinc-200 focus-visible:opacity-100 group-hover:opacity-100"
                 onClick={(e) => {
                   e.stopPropagation();
                   moveZ(row, "up");
@@ -116,7 +131,7 @@ export function LayersPanel() {
               </button>
               <button
                 title="Move down"
-                className="rounded p-0.5 text-zinc-500 opacity-0 hover:bg-zinc-800 hover:text-zinc-200 group-hover:opacity-100"
+                className="rounded p-0.5 text-zinc-500 opacity-0 hover:bg-zinc-800 hover:text-zinc-200 focus-visible:opacity-100 group-hover:opacity-100"
                 onClick={(e) => {
                   e.stopPropagation();
                   moveZ(row, "down");

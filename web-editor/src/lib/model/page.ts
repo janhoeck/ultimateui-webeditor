@@ -12,7 +12,7 @@ import {
 } from "../uiyaml";
 import { resolveNumericValue } from "../expr";
 import { getPath, getPathValue, removeAliased, setAliased } from "./paths";
-import { BlockModel, BlockType, createBlockNode } from "./block";
+import { BlockModel, BlockType, createBlockNode, offsetRawCoord } from "./block";
 
 export interface ScreenSettings {
   width: number;
@@ -95,7 +95,9 @@ export class PageModel {
       removeAliased(this.root(), [path]);
       this.pruneEmpty(path);
     } else {
-      setAliased(this.root(), [path], path, value, kind);
+      // int props truncate up front so the in-memory value never disagrees
+      // with what the emitter writes (QA-B6: 1920.5 vs `1920`)
+      setAliased(this.root(), [path], path, kind === "int" ? Math.trunc(value) : value, kind);
     }
   }
 
@@ -164,8 +166,10 @@ export class PageModel {
   /**
    * Look up a block by its render path key: a top-level index optionally
    * followed by ".children.<i>" segments (e.g. "3", "0.children.1").
+   * Malformed keys ("", "children.0") resolve to nothing (QA-B9).
    */
   blockByKey(key: string): BlockModel | undefined {
+    if (!BLOCK_KEY_RE.test(key)) return undefined;
     const segs = key.split(".");
     let current: BlockModel | undefined = this.blocks()[Number(segs[0])];
     let i = 1;
@@ -198,26 +202,34 @@ export class PageModel {
 
   removeBlock(index: number): UNode | undefined {
     const seq = this.blocksSeq();
-    if (!seq || index < 0 || index >= seq.items.length) return undefined;
-    return seq.items.splice(index, 1)[0];
+    if (!seq) return undefined;
+    const raw = rawMapIndex(seq, index);
+    if (raw < 0) return undefined;
+    return seq.items.splice(raw, 1)[0];
   }
 
-  /** Locate the sequence + index containing the block at a path key. */
+  /**
+   * Locate the sequence + RAW index containing the block at a path key.
+   * Path keys count MAP items only (matching blocks()/render keys), so a
+   * stray non-map item in `blocks:` can never shift which block is edited
+   * or removed (QA-B9).
+   */
   private locate(key: string): { seq: USeq; index: number } | undefined {
+    if (!BLOCK_KEY_RE.test(key)) return undefined;
     const segs = key.split(".");
     let seq = this.blocksSeq();
     // Walk "i.children.j.children.k" → descend at every "children" boundary.
     for (let s = 0; seq && s + 2 < segs.length; s += 2) {
       if (segs[s + 1] !== "children") return undefined;
-      const parent = seq.items[Number(segs[s])];
+      const raw = rawMapIndex(seq, Number(segs[s]));
+      const parent = raw >= 0 ? seq.items[raw] : undefined;
       if (!isMap(parent)) return undefined;
       const container = getChild(parent, "children");
       seq = isSeq(container) ? container : undefined;
     }
     if (!seq) return undefined;
-    const index = Number(segs[segs.length - 1]);
-    if (!Number.isInteger(index) || index < 0 || index >= seq.items.length)
-      return undefined;
+    const index = rawMapIndex(seq, Number(segs[segs.length - 1]));
+    if (index < 0) return undefined;
     return { seq, index };
   }
 
@@ -226,6 +238,20 @@ export class PageModel {
     if (!loc) return false;
     loc.seq.items.splice(loc.index, 1);
     return true;
+  }
+
+  /**
+   * Remove several blocks at once. Removal is ordered numerically — children
+   * before their parents, higher indices first — so earlier removals never
+   * shift the indices of later ones (a lexicographic sort deletes block 11
+   * when 9 and 10 were selected — QA-A3).
+   */
+  removeBlocksByKeys(keys: string[]): number {
+    let removed = 0;
+    for (const key of [...keys].sort(compareKeysForRemoval)) {
+      if (this.removeBlockByKey(key)) removed++;
+    }
+    return removed;
   }
 
   /** Duplicate a block: deep clone appended at the end, offset by +10/+10. */
@@ -237,16 +263,51 @@ export class PageModel {
     const copy = cloneNode(source);
     loc.seq.items.push(copy);
     const model = new BlockModel(copy);
-    model.setX(model.x() + 10);
-    model.setY(model.y() + 10);
+    // Offset without flattening raw expressions to literals (QA-A7).
+    model.setXRaw(offsetRawCoord(model.xRaw(), model.x(), 10));
+    model.setYRaw(offsetRawCoord(model.yRaw(), model.y(), 10));
     return model;
   }
 
   moveBlock(from: number, to: number): void {
     const seq = this.blocksSeq();
     if (!seq) return;
-    if (from < 0 || from >= seq.items.length) return;
-    const [item] = seq.items.splice(from, 1);
-    seq.items.splice(Math.max(0, Math.min(to, seq.items.length)), 0, item);
+    const rawFrom = rawMapIndex(seq, from);
+    if (rawFrom < 0) return;
+    const [item] = seq.items.splice(rawFrom, 1);
+    const rawTo = rawMapIndex(seq, Math.max(0, to));
+    if (rawTo < 0) seq.items.push(item);
+    else seq.items.splice(rawTo, 0, item);
   }
+}
+
+/** Valid block path key: "3", "0.children.1", ... */
+const BLOCK_KEY_RE = /^\d+(?:\.children\.\d+)*$/;
+
+/** Raw seq index of the i-th MAP item (path keys skip non-map items, QA-B9). */
+function rawMapIndex(seq: USeq, filtered: number): number {
+  if (!Number.isInteger(filtered) || filtered < 0) return -1;
+  let count = -1;
+  for (let i = 0; i < seq.items.length; i++) {
+    if (isMap(seq.items[i])) {
+      count++;
+      if (count === filtered) return i;
+    }
+  }
+  return -1;
+}
+
+/** Descending numeric path order: children before parents, high indices first. */
+function compareKeysForRemoval(a: string, b: string): number {
+  const as = a.split(".");
+  const bs = b.split(".");
+  const len = Math.min(as.length, bs.length);
+  for (let i = 0; i < len; i++) {
+    if (as[i] === bs[i]) continue;
+    const an = Number(as[i]);
+    const bn = Number(bs[i]);
+    if (Number.isFinite(an) && Number.isFinite(bn)) return bn - an;
+    return as[i] < bs[i] ? 1 : -1;
+  }
+  return bs.length - as.length;
 }

@@ -1,6 +1,6 @@
 import { UDocument, UMap, isMap } from "../uiyaml";
 import { resolveNumericValue } from "../expr";
-import { getPathValue, setAliased } from "./paths";
+import { getPathValue, removeAliased, setAliased } from "./paths";
 
 /** Effect animation types observed in the docs/examples. */
 export type EffectType = "move" | "scale";
@@ -115,13 +115,28 @@ export class EffectModel {
   setAmountPercent(v: number): void {
     this.setNumber("amount-percent", v);
   }
-  setScaleX(v: string | number): void {
-    if (typeof v === "number") this.setNumber("scale-x", v);
-    else this.setString("scale-x", v);
+  /**
+   * Scale values: plain numeric text stays a NUMBER scalar (never `'2'`),
+   * percent forms ("2%") stay strings, empty removes the key (QA-B1).
+   */
+  private setScale(key: "scale-x" | "scale-y", v: string | number | undefined): void {
+    if (v === undefined || (typeof v === "string" && v.trim() === "")) {
+      removeAliased(this.root(), [key]);
+      return;
+    }
+    if (typeof v === "number") {
+      this.setNumber(key, v);
+      return;
+    }
+    const text = v.trim();
+    if (/^[-+]?[0-9]+(?:\.[0-9]+)?$/.test(text)) this.setNumber(key, parseFloat(text));
+    else this.setString(key, text);
   }
-  setScaleY(v: string | number): void {
-    if (typeof v === "number") this.setNumber("scale-y", v);
-    else this.setString("scale-y", v);
+  setScaleX(v: string | number | undefined): void {
+    this.setScale("scale-x", v);
+  }
+  setScaleY(v: string | number | undefined): void {
+    this.setScale("scale-y", v);
   }
   setMoveX(v: number): void {
     this.setNumber("move-x", v);

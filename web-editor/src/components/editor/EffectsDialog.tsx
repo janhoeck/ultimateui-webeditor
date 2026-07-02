@@ -57,6 +57,10 @@ function NumberField({
         defaultValue={value}
         key={`${id}-${value}`}
         className="h-7 px-2 text-xs"
+        onKeyDown={(e) => {
+          // Enter commits via blur (QA-E4)
+          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+        }}
         onBlur={(e) => {
           const n = parseFloat(e.target.value);
           if (Number.isFinite(n) && n !== value) onCommit(n);
@@ -89,6 +93,9 @@ function EffectForm({ name }: { name: string }) {
           key={`name-${fx.displayName()}`}
           defaultValue={fx.displayName()}
           className="h-7 px-2 text-xs"
+          onKeyDown={(e) => {
+            if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+          }}
           onBlur={(e) => {
             if (e.target.value !== fx.displayName()) edit((m) => m.setDisplayName(e.target.value));
           }}
@@ -182,7 +189,15 @@ function EffectForm({ name }: { name: string }) {
               key={`sx-${String(fx.scaleX() ?? "")}`}
               defaultValue={String(fx.scaleX() ?? "")}
               className="h-7 px-2 text-xs"
-              onBlur={(e) => edit((m) => m.setScaleX(e.target.value))}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+              }}
+              onBlur={(e) => {
+                // only write on an actual change (QA-B1: tabbing through must
+                // not rewrite `scale-x: 2` as `scale-x: '2'`)
+                if (e.target.value !== String(fx.scaleX() ?? ""))
+                  edit((m) => m.setScaleX(e.target.value));
+              }}
             />
           </div>
           <div>
@@ -194,7 +209,13 @@ function EffectForm({ name }: { name: string }) {
               key={`sy-${String(fx.scaleY() ?? "")}`}
               defaultValue={String(fx.scaleY() ?? "")}
               className="h-7 px-2 text-xs"
-              onBlur={(e) => edit((m) => m.setScaleY(e.target.value))}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+              }}
+              onBlur={(e) => {
+                if (e.target.value !== String(fx.scaleY() ?? ""))
+                  edit((m) => m.setScaleY(e.target.value));
+              }}
             />
           </div>
         </>
@@ -239,7 +260,11 @@ export function EffectsDialog() {
           Effects…
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-w-2xl">
+      <DialogContent
+        className="max-w-2xl"
+        // commit the focused field before Escape closes the dialog (QA-E4)
+        onEscapeKeyDown={() => (document.activeElement as HTMLElement | null)?.blur?.()}
+      >
         <DialogHeader>
           <DialogTitle>Effects</DialogTitle>
           <DialogDescription>
@@ -265,6 +290,15 @@ export function EffectsDialog() {
                   title={`Delete effect ${name}`}
                   className="rounded p-1 text-zinc-600 hover:bg-zinc-900 hover:text-red-400"
                   onClick={() => {
+                    // Effect deletion bypasses the page undo history — never
+                    // destroy the file on a stray click (QA-A8).
+                    if (
+                      !window.confirm(
+                        `Delete effect "${name}"? This cannot be undone; elements referencing it will keep a dangling reference.`,
+                      )
+                    ) {
+                      return;
+                    }
                     const next = { ...useEditorStore.getState().effects };
                     delete next[name];
                     useEditorStore.setState((s) => ({
@@ -282,7 +316,11 @@ export function EffectsDialog() {
               <Input
                 aria-label="New effect id"
                 placeholder="new_effect_id"
+                title="Lowercase letters, digits, _ and - only"
                 value={newName}
+                aria-invalid={
+                  newName !== "" && !/^[a-z0-9_-]+$/.test(newName) ? true : undefined
+                }
                 className="h-7 px-2 text-xs"
                 onChange={(e) => setNewName(e.target.value)}
               />

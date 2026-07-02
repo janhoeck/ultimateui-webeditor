@@ -71,7 +71,8 @@ export interface EditorState {
 
   openYamlFile(fileName: string, text: string, hint?: "page" | "effect" | "component"): string;
   openImageFile(fileName: string, url: string, data?: ArrayBuffer): string;
-  importZip(data: ArrayBuffer): Promise<void>;
+  /** Imports what it can; returns per-entry error messages (empty = clean). */
+  importZip(data: ArrayBuffer): Promise<string[]>;
   exportZip(): Promise<ArrayBuffer>;
   setActivePage(name: string): void;
   setMode(mode: ViewMode): void;
@@ -119,6 +120,13 @@ let history: HistoryEntry[] = [];
 let historyIndex = 0; // number of applied entries
 let pending: PendingEdit | null = null;
 
+function pushHistory(entry: HistoryEntry): void {
+  history = history.slice(0, historyIndex);
+  history.push(entry);
+  if (history.length > UNDO_LIMIT) history = history.slice(history.length - UNDO_LIMIT);
+  historyIndex = history.length;
+}
+
 export const useEditorStore = create<EditorState>((set, get) => ({
   pages: {},
   effects: {},
@@ -156,6 +164,18 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const isEffect =
       hint === "effect" ||
       (hint === undefined && (path.includes("effects/") || looksLikeEffect(doc)));
+    if (!isEffect) {
+      // Overwriting an open page must be undoable (QA-A9/QA-A11): record the
+      // replacement as a history entry so Ctrl+Z restores in-memory edits and
+      // stale earlier entries can never clobber the fresh import.
+      const existing = get().pages[name];
+      if (existing) {
+        if (pending?.pageName === name) pending = null;
+        const before = serializeUiDocument(existing);
+        const after = serializeUiDocument(doc);
+        if (after !== before) pushHistory({ pageName: name, before, after });
+      }
+    }
     set((s) =>
       isEffect
         ? { effects: { ...s.effects, [name]: doc }, version: s.version + 1 }
@@ -170,27 +190,67 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   openImageFile(fileName, url, data) {
     const name = baseName(fileName);
+    // Replacing an image frees the previous object URL (QA-F5).
+    const previous = get().images[name];
+    if (previous && previous !== url && previous.startsWith("blob:")) {
+      try {
+        URL.revokeObjectURL(previous);
+      } catch {
+        // already revoked
+      }
+    }
     set((s) => ({
       images: { ...s.images, [name]: url },
       imageData: data ? { ...s.imageData, [name]: data } : s.imageData,
       version: s.version + 1,
     }));
+    if (!data && typeof fetch === "function") {
+      // Fetch the bytes in the background so URL-only images (bundled
+      // samples) survive localStorage persistence and zip export (QA-A5).
+      // Dropped files and zip imports always pass `data` directly.
+      fetch(url)
+        .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`HTTP ${r.status}`))))
+        .then((buf) => {
+          set((s) =>
+            s.images[name] === url
+              ? { imageData: { ...s.imageData, [name]: buf }, version: s.version + 1 }
+              : s,
+          );
+        })
+        .catch(() => {
+          // unreachable image: stays preview-only
+        });
+    }
     return name;
   },
 
   async importZip(data) {
     const ws = await importWorkspaceZip(data);
     const state = get();
+    // One bad file must not abort the rest of the package (QA-A4/QA-G5).
+    const errors = [...ws.errors];
+    const attempt = (label: string, fn: () => void) => {
+      try {
+        fn();
+      } catch (err) {
+        errors.push(`${label}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    };
     for (const [name, text] of Object.entries(ws.pages))
-      state.openYamlFile(`pages/${name}.yml`, text, "page");
+      attempt(`${name}.yml`, () => state.openYamlFile(`pages/${name}.yml`, text, "page"));
     for (const [name, text] of Object.entries(ws.effects))
-      state.openYamlFile(`effects/${name}.yml`, text, "effect");
+      attempt(`${name}.yml`, () => state.openYamlFile(`effects/${name}.yml`, text, "effect"));
     for (const [name, text] of Object.entries(ws.components))
-      state.openYamlFile(`components/${name}.yml`, text, "component");
+      attempt(`${name}.yml`, () =>
+        state.openYamlFile(`components/${name}.yml`, text, "component"),
+      );
     for (const [name, buf] of Object.entries(ws.images)) {
-      const url = URL.createObjectURL(new Blob([buf], { type: "image/png" }));
-      state.openImageFile(`${name}.png`, url, buf);
+      attempt(`${name}.png`, () => {
+        const url = URL.createObjectURL(new Blob([buf], { type: "image/png" }));
+        state.openImageFile(`${name}.png`, url, buf);
+      });
     }
+    return errors;
   },
 
   async exportZip() {
@@ -306,6 +366,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   beginEdit(pageName) {
     const name = pageName ?? get().activePage;
     if (!name || !get().pages[name]) return;
+    // No nesting (QA-A10): an edit beginning while another transaction is
+    // open commits the open one first so neither change is lost.
+    if (pending) get().commitEdit();
     pending = { pageName: name, before: serializeUiDocument(get().pages[name]) };
   },
 
@@ -314,10 +377,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const doc = get().pages[pending.pageName];
     const after = doc ? serializeUiDocument(doc) : pending.before;
     if (after !== pending.before) {
-      history = history.slice(0, historyIndex);
-      history.push({ pageName: pending.pageName, before: pending.before, after });
-      if (history.length > UNDO_LIMIT) history = history.slice(history.length - UNDO_LIMIT);
-      historyIndex = history.length;
+      pushHistory({ pageName: pending.pageName, before: pending.before, after });
       set((s) => ({ version: s.version + 1 }));
     }
     pending = null;
@@ -334,6 +394,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   undo() {
+    // Never rewrite the document under an open transaction (QA-A10) — the
+    // commit would otherwise record an inverted diff.
+    if (pending) return;
     if (historyIndex <= 0) return;
     historyIndex--;
     const entry = history[historyIndex];
@@ -344,6 +407,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   redo() {
+    if (pending) return; // see undo()
     if (historyIndex >= history.length) return;
     const entry = history[historyIndex];
     historyIndex++;
@@ -424,9 +488,19 @@ export function persistWorkspace(): void {
   };
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-  } catch {
-    // quota exceeded — silently skip autosave
+  } catch (err) {
+    // quota exceeded — autosave skipped; the next launch restores an older
+    // session (QA-A5). Surface it at least in the console.
+    console.warn("Workspace autosave failed (localStorage quota?):", err);
   }
+}
+
+/** Object.entries limited to string values (corrupt payloads may hold anything). */
+function stringEntries(value: unknown): [string, string][] {
+  if (value === null || typeof value !== "object") return [];
+  return Object.entries(value).filter(
+    (e): e is [string, string] => typeof e[1] === "string",
+  );
 }
 
 export function restoreWorkspace(): boolean {
@@ -438,20 +512,37 @@ export function restoreWorkspace(): boolean {
   } catch {
     return false;
   }
+  // A null/garbage payload must never crash the editor on startup (QA-A1) —
+  // one corrupt entry is skipped rather than aborting the whole restore.
+  if (data === null || typeof data !== "object") return false;
   const store = useEditorStore.getState();
-  for (const [name, text] of Object.entries(data.pages ?? {}))
-    store.openYamlFile(`pages/${name}.yml`, text, "page");
-  for (const [name, text] of Object.entries(data.effects ?? {}))
-    store.openYamlFile(`effects/${name}.yml`, text, "effect");
-  for (const [name, text] of Object.entries(data.components ?? {}))
-    store.openYamlFile(`components/${name}.yml`, text, "component");
-  for (const [name, b64] of Object.entries(data.images ?? {})) {
-    const buf = base64ToBuffer(b64);
-    const url = URL.createObjectURL(new Blob([buf], { type: "image/png" }));
-    store.openImageFile(`${name}.png`, url, buf);
+  const attempt = (label: string, fn: () => void): boolean => {
+    try {
+      fn();
+      return true;
+    } catch (err) {
+      console.warn(`Skipping corrupt workspace entry "${label}":`, err);
+      return false;
+    }
+  };
+  let restoredPages = 0;
+  for (const [name, text] of stringEntries(data.pages)) {
+    if (attempt(name, () => store.openYamlFile(`pages/${name}.yml`, text, "page")))
+      restoredPages++;
   }
-  if (data.activePage) store.setActivePage(data.activePage);
-  return Object.keys(data.pages ?? {}).length > 0;
+  for (const [name, text] of stringEntries(data.effects))
+    attempt(name, () => store.openYamlFile(`effects/${name}.yml`, text, "effect"));
+  for (const [name, text] of stringEntries(data.components))
+    attempt(name, () => store.openYamlFile(`components/${name}.yml`, text, "component"));
+  for (const [name, b64] of stringEntries(data.images)) {
+    attempt(name, () => {
+      const buf = base64ToBuffer(b64);
+      const url = URL.createObjectURL(new Blob([buf], { type: "image/png" }));
+      store.openImageFile(`${name}.png`, url, buf);
+    });
+  }
+  if (typeof data.activePage === "string") store.setActivePage(data.activePage);
+  return restoredPages > 0;
 }
 
 /** Debounced autosave on every mutation. Returns an unsubscribe function. */

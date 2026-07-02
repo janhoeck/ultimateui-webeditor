@@ -91,7 +91,12 @@ export function PageCanvas({
         />
       ))}
       {mode === "gui" && (
-        <CursorOverlay x={screen.width / 2 + screen.offsetX} y={screen.height / 2} />
+        // cursor rest position includes the vertical offset (default +20,
+        // spec CS:273 - QA-C7)
+        <CursorOverlay
+          x={screen.width / 2 + screen.offsetX}
+          y={screen.height / 2 + screen.offsetY}
+        />
       )}
     </div>
   );

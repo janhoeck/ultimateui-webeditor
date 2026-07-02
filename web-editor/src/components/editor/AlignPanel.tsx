@@ -35,6 +35,14 @@ export function AlignPanel() {
       if (key.includes(".")) continue;
       const block = page.blockByKey(key);
       if (!block || block.locked()) continue;
+      // Never overwrite expression coordinates with flattened literals
+      // (QA-E6/QA-A7): alignment writes absolute numbers, so blocks whose
+      // target axis is expression-driven are skipped.
+      const horizontal = op.startsWith("h-");
+      const raw = horizontal ? block.xRaw() : block.yRaw();
+      if (typeof raw === "string" && !/^[-+]?[0-9]+(?:\.[0-9]+)?$/.test(raw.trim())) {
+        continue;
+      }
       const w = Math.abs(block.width());
       const h = Math.abs(block.height());
       switch (op) {

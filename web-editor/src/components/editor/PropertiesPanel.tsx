@@ -1,36 +1,57 @@
 "use client";
 
-import { ReactNode, useCallback, useState } from "react";
+import { ReactNode, useCallback, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { isValidNumericInput } from "@/lib/expr";
 import { BlockModel, fileOpacityToUi, uiOpacityToFile } from "@/lib/model";
 import { useActivePage, useEditorStore } from "@/store/editor";
 
-/** Text input that shows a raw value and commits on Enter/blur. */
+/**
+ * Text input that shows a raw value and commits on Enter/blur. When a
+ * `validate` predicate is given, input failing it is never committed — the
+ * field is flagged invalid instead (Escape reverts). Expressions and
+ * %placeholders% stay enterable via isValidNumericInput (QA-A2).
+ */
 function RawField({
   id,
   label,
   value,
   onCommit,
   className,
+  validate,
+  invalidHint,
 }: {
   id: string;
   label: string;
   value: string;
   onCommit: (text: string) => void;
   className?: string;
+  validate?: (text: string) => boolean;
+  invalidHint?: string;
 }) {
   const [text, setText] = useState(value);
   const [prevValue, setPrevValue] = useState(value);
+  const [invalid, setInvalid] = useState(false);
   if (prevValue !== value) {
     // Adjust state during render when the underlying model value changes.
     setPrevValue(value);
     setText(value);
+    setInvalid(false);
   }
   const commit = useCallback(() => {
-    if (text !== value) onCommit(text);
-  }, [text, value, onCommit]);
+    if (text === value) {
+      setInvalid(false);
+      return;
+    }
+    if (validate && !validate(text)) {
+      setInvalid(true);
+      return;
+    }
+    setInvalid(false);
+    onCommit(text);
+  }, [text, value, onCommit, validate]);
   return (
     <div className={className}>
       <Label htmlFor={id} className="mb-1 block text-[11px] text-zinc-400">
@@ -39,6 +60,7 @@ function RawField({
       <Input
         id={id}
         value={text}
+        aria-invalid={invalid || undefined}
         className="h-7 px-2 font-mono text-xs"
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
@@ -47,11 +69,17 @@ function RawField({
             (e.target as HTMLInputElement).blur();
           } else if (e.key === "Escape") {
             setText(value);
+            setInvalid(false);
           }
           e.stopPropagation();
         }}
         onBlur={commit}
       />
+      {invalid && (
+        <p role="alert" className="mt-0.5 text-[10px] leading-3 text-red-400">
+          {invalidHint ?? "Not a number, expression or %placeholder% — not saved."}
+        </p>
+      )}
     </div>
   );
 }
@@ -61,21 +89,14 @@ function rawText(v: string | number | boolean | null | undefined): string {
   return String(v);
 }
 
-/** Raw display value including the file's float style (94 -> "94.0"). */
-function numText(block: BlockModel, raw: unknown, fallback = ""): string {
-  if (raw === undefined || raw === null) return fallback;
-  if (typeof raw === "number" && Number.isInteger(raw)) {
-    // Mirror how the value is stored: float kinds display with .0
-    return `${raw}.0`;
-  }
-  return String(raw);
-}
-
 export function PropertiesPanel() {
   const page = useActivePage();
   const store = useEditorStore();
   const key = store.selection.length === 1 ? store.selection[0] : undefined;
   const block = key && page ? page.blockByKey(key) : undefined;
+  // One drag across the native color picker fires onChange per pixel — batch
+  // the whole pick into a single undo transaction (QA-E2).
+  const colorTxOpen = useRef(false);
 
   if (!page || store.selection.length === 0) {
     return (
@@ -118,45 +139,56 @@ export function PropertiesPanel() {
       <RawField
         id="prop-x"
         label="X"
-        value={numText(block, block.xRaw(), "0")}
+        value={block.rawDisplay(["position.x", "x"]) ?? "0"}
+        validate={isValidNumericInput}
         onCommit={(t) => edit((b) => b.setXRaw(t))}
       />
       <RawField
         id="prop-y"
         label="Y"
-        value={numText(block, block.yRaw(), "0")}
+        value={block.rawDisplay(["position.y", "y"]) ?? "0"}
+        validate={isValidNumericInput}
         onCommit={(t) => edit((b) => b.setYRaw(t))}
       />
       <RawField
         id="prop-w"
         label="Width"
-        value={numText(block, block.widthRaw(), "20")}
+        value={block.rawDisplay(["size.width", "width", "scale.width"]) ?? "20"}
+        validate={isValidNumericInput}
         onCommit={(t) => edit((b) => b.setWidthRaw(t))}
       />
       <RawField
         id="prop-h"
         label="Height"
-        value={numText(block, block.heightRaw(), "20")}
+        value={block.rawDisplay(["size.height", "height", "scale.height"]) ?? "20"}
+        validate={isValidNumericInput}
         onCommit={(t) => edit((b) => b.setHeightRaw(t))}
       />
       <RawField
         id="prop-layer"
         label="Layer"
-        value={numText(block, block.raw(["layer", "size.depth", "depth"]), "0")}
+        value={block.rawDisplay(["layer", "size.depth", "depth"]) ?? "0"}
+        validate={isValidNumericInput}
         onCommit={(t) => edit((b) => b.setLayerRaw(t))}
       />
       <RawField
         id="prop-rotation"
         label="Rotation"
-        value={numText(block, block.raw(["rotation", "rotate"]), "0")}
+        value={block.rawDisplay(["rotation", "rotate"]) ?? "0"}
+        validate={isValidNumericInput}
         onCommit={(t) => edit((b) => b.setRotationRaw(t))}
       />
       <RawField
         id="prop-opacity"
-        label="Opacity"
+        label="Opacity (0-100)"
         value={String(fileOpacityToUi(block.opacity()))}
+        validate={(t) => {
+          const n = Number(t.trim());
+          return t.trim() !== "" && Number.isFinite(n) && n >= 0 && n <= 100;
+        }}
+        invalidHint="Enter a number between 0 and 100 (file stores 0-255)."
         onCommit={(t) => {
-          const n = parseFloat(t);
+          const n = Number(t.trim());
           if (Number.isFinite(n)) edit((b) => b.setOpacity(uiOpacityToFile(n)));
         }}
       />
@@ -170,7 +202,20 @@ export function PropertiesPanel() {
             aria-label="Color picker"
             className="h-7 w-8 shrink-0 cursor-pointer rounded border border-zinc-700 bg-transparent"
             value={`#${block.colorHex() ?? "ffffff"}`}
-            onChange={(e) => edit((b) => b.setColorHex(e.target.value))}
+            onChange={(e) => {
+              if (!colorTxOpen.current) {
+                store.beginEdit();
+                colorTxOpen.current = true;
+              }
+              block.setColorHex(e.target.value);
+              store.touch();
+            }}
+            onBlur={() => {
+              if (colorTxOpen.current) {
+                colorTxOpen.current = false;
+                store.commitEdit();
+              }
+            }}
           />
           <ColorHexInput
             value={block.colorHex() ?? ""}
@@ -197,7 +242,11 @@ export function PropertiesPanel() {
             id="prop-wrap"
             label="Text wrap"
             value={rawText(block.textWrap())}
-            onCommit={(t) => edit((b) => b.setTextWrap(t === "" ? undefined : parseInt(t, 10)))}
+            validate={(t) => t.trim() === "" || /^[0-9]+$/.test(t.trim())}
+            invalidHint="Enter a wrap width in px, or leave empty for none."
+            onCommit={(t) =>
+              edit((b) => b.setTextWrap(t.trim() === "" ? undefined : parseInt(t, 10)))
+            }
           />
         </>
       )}
@@ -248,27 +297,51 @@ function ColorHexInput({
 }) {
   const [text, setText] = useState(value);
   const [prevValue, setPrevValue] = useState(value);
+  const [invalid, setInvalid] = useState(false);
   if (prevValue !== value) {
     setPrevValue(value);
     setText(value);
+    setInvalid(false);
   }
   const commit = () => {
-    if (text !== value && /^[0-9a-fA-F]{6}$/.test(text)) onCommit(text);
+    if (text === value) {
+      setInvalid(false);
+      return;
+    }
+    // accept the forms the plugin accepts: bare/#-prefixed 6-hex (QA-E5)
+    const normalized = text.trim().replace(/^#/, "");
+    if (/^[0-9a-fA-F]{6}$/.test(normalized)) {
+      setInvalid(false);
+      onCommit(normalized.toLowerCase());
+    } else {
+      setInvalid(true);
+    }
   };
   return (
-    <Input
-      aria-label="Color hex"
-      value={text}
-      className="h-7 px-2 font-mono text-xs"
-      onChange={(e) => setText(e.target.value)}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") {
-          commit();
-          (e.target as HTMLInputElement).blur();
-        }
-        e.stopPropagation();
-      }}
-      onBlur={commit}
-    />
+    <div className="min-w-0 flex-1">
+      <Input
+        aria-label="Color hex"
+        value={text}
+        aria-invalid={invalid || undefined}
+        className="h-7 px-2 font-mono text-xs"
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            commit();
+            (e.target as HTMLInputElement).blur();
+          } else if (e.key === "Escape") {
+            setText(value);
+            setInvalid(false);
+          }
+          e.stopPropagation();
+        }}
+        onBlur={commit}
+      />
+      {invalid && (
+        <p role="alert" className="mt-0.5 text-[10px] leading-3 text-red-400">
+          Use a 6-digit hex color — not saved.
+        </p>
+      )}
+    </div>
   );
 }

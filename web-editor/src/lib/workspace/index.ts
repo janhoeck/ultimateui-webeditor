@@ -16,17 +16,32 @@ function baseName(path: string): string {
   return (path.split("/").pop() ?? path).replace(/\.(yml|yaml|png)$/i, "");
 }
 
+/** Import result: the workspace files plus per-entry read failures. */
+export type WorkspaceImport = WorkspaceFiles & { errors: string[] };
+
+/** macOS resource forks (__MACOSX/) and hidden dot-files are not content. */
+function isJunkEntry(path: string): boolean {
+  return path
+    .replace(/\\/g, "/")
+    .split("/")
+    .some((seg) => seg === "__MACOSX" || seg.startsWith("."));
+}
+
 /**
  * Import a UI package zip. Folder names are matched anywhere in the path so
  * both `pages/x.yml` and `Profile/pages/x.yml` layouts work; loose root-level
- * .yml files are treated as pages.
+ * .yml files are treated as pages. A single unreadable entry is reported in
+ * `errors` instead of aborting the whole import (QA-A4).
  */
-export async function importWorkspaceZip(data: ArrayBuffer): Promise<WorkspaceFiles> {
+export async function importWorkspaceZip(data: ArrayBuffer): Promise<WorkspaceImport> {
   const zip = await JSZip.loadAsync(data);
-  const ws: WorkspaceFiles = { pages: {}, components: {}, effects: {}, images: {} };
+  const ws: WorkspaceImport = { pages: {}, components: {}, effects: {}, images: {}, errors: [] };
   const jobs: Promise<void>[] = [];
+  const fail = (path: string) => (err: unknown) => {
+    ws.errors.push(`${path}: ${err instanceof Error ? err.message : String(err)}`);
+  };
   zip.forEach((path, entry) => {
-    if (entry.dir) return;
+    if (entry.dir || isJunkEntry(path)) return;
     const lower = path.toLowerCase();
     const name = baseName(path);
     if (/\.(yml|yaml)$/.test(lower)) {
@@ -38,13 +53,13 @@ export async function importWorkspaceZip(data: ArrayBuffer): Promise<WorkspaceFi
       jobs.push(
         entry.async("string").then((text) => {
           bucket[name] = text;
-        }),
+        }, fail(path)),
       );
     } else if (lower.endsWith(".png")) {
       jobs.push(
         entry.async("arraybuffer").then((buf) => {
           ws.images[name] = buf;
-        }),
+        }, fail(path)),
       );
     }
   });

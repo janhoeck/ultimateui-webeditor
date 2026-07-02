@@ -2,13 +2,14 @@ import {
   UMap,
   UNode,
   UScalarValue,
+  formatScalarValue,
   getChild,
   isMap,
   isSeq,
   uscalar,
 } from "../uiyaml";
 import { PlaceholderResolver, resolveNumericValue } from "../expr";
-import { getPath, readAliased, removeAliased, setAliased } from "./paths";
+import { getPath, readAliased, readAliasedScalar, removeAliased, setAliased } from "./paths";
 import { normalizeHexColor } from "./color";
 import { readOpacity } from "./opacity";
 
@@ -70,6 +71,22 @@ export class BlockModel {
 
   raw(paths: readonly string[]): UScalarValue | undefined {
     return readAliased(this.node, paths);
+  }
+
+  /**
+   * Display text mirroring the file's scalar form (QA-B8): an int scalar
+   * `x: 94` displays "94", a float `x: 94.0` displays "94.0", expressions
+   * display verbatim. Falls back to the emitter's formatting when the scalar
+   * has been edited (no source).
+   */
+  rawDisplay(paths: readonly string[]): string | undefined {
+    const scalar = readAliasedScalar(this.node, paths);
+    if (!scalar) return undefined;
+    const v = scalar.value;
+    if (v === null || v === undefined) return undefined;
+    if (typeof v === "string") return v;
+    if (typeof v === "boolean") return String(v);
+    return scalar.source ?? formatScalarValue(scalar.kind, v);
   }
 
   type(): BlockType {
@@ -172,9 +189,16 @@ export class BlockModel {
   hudAligned(): HudAlignment | undefined {
     const raw = this.raw(PATHS.hudAligned);
     if (raw === undefined) return undefined;
-    if (typeof raw === "number") {
-      if (raw === 10000) return "left";
-      if (raw === 30000) return "right";
+    // numeric sentinels also arrive as quoted strings ('10000') — QA-C7
+    const num =
+      typeof raw === "number"
+        ? raw
+        : /^\s*[-+]?\d+\s*$/.test(String(raw))
+          ? parseInt(String(raw), 10)
+          : undefined;
+    if (num !== undefined) {
+      if (num === 10000) return "left";
+      if (num === 30000) return "right";
       return "center";
     }
     const s = String(raw).toLowerCase().replace(/[-_]/g, " ");
@@ -298,10 +322,36 @@ export class BlockModel {
     }
   }
   setItemToken(token: string): void {
+    // Empty clears the key — `item: ''` is not a valid token (QA-B7).
+    if (token.trim() === "") {
+      removeAliased(this.node, PATHS.item);
+      return;
+    }
     setAliased(this.node, PATHS.item, "item", token, "str");
   }
   setImageName(name: string): void {
+    // "None" removes the key instead of writing `image: ''` (QA-B7).
+    if (name.trim() === "") {
+      removeAliased(this.node, PATHS.image);
+      return;
+    }
     setAliased(this.node, PATHS.image, "image", name, "str");
+  }
+
+  /** Remove a dotted-path entry when it is an empty map (dangling container). */
+  private pruneEmptyMap(path: string): void {
+    const segs = path.split(".");
+    let cur: UNode | undefined = this.node;
+    for (let i = 0; i < segs.length - 1; i++) {
+      if (!isMap(cur)) return;
+      cur = getChild(cur, segs[i]);
+    }
+    if (!isMap(cur)) return;
+    const idx = cur.entries.findIndex((e) => String(e.key.value) === segs[segs.length - 1]);
+    if (idx >= 0) {
+      const v = cur.entries[idx].value;
+      if (v.t === "map" && v.entries.length === 0) cur.entries.splice(idx, 1);
+    }
   }
 
   /** hover.color / hover.effect / hover.image (PSM:2511-2530, EA:1191). */
@@ -313,12 +363,11 @@ export class BlockModel {
   setHoverValue(key: "color" | "effect" | "image", value: string | undefined): void {
     if (value === undefined || value === "") {
       removeAliased(this.node, [`hover.${key}`, `style.hover.${key}`]);
-      // drop an emptied hover map entirely
-      const idx = this.node.entries.findIndex((e) => String(e.key.value) === "hover");
-      if (idx >= 0) {
-        const hover = this.node.entries[idx].value;
-        if (hover.t === "map" && hover.entries.length === 0) this.node.entries.splice(idx, 1);
-      }
+      // drop emptied hover containers in both spellings (QA-B7:
+      // a dangling `style:\n  hover: {}` must not survive)
+      this.pruneEmptyMap("hover");
+      this.pruneEmptyMap("style.hover");
+      this.pruneEmptyMap("style");
       return;
     }
     setAliased(this.node, [`hover.${key}`, `style.hover.${key}`], `hover.${key}`, value, "str");
@@ -327,7 +376,9 @@ export class BlockModel {
   /**
    * Write a numeric field from user text: plain numbers become float/int
    * scalars, anything else (expressions, placeholders) is stored verbatim
-   * as a string — exactly what the plugin tolerates.
+   * as a string — exactly what the plugin tolerates. When the file's scalar
+   * is an int and the new value is integral, the int kind is preserved so
+   * edits don't rewrite `x: 94` as `x: 95.0` (QA-B8).
    */
   private setRaw(
     paths: readonly string[],
@@ -335,13 +386,18 @@ export class BlockModel {
     raw: string | number,
     numberKind: "float" | "int",
   ): void {
+    const existing = readAliasedScalar(this.node, paths);
+    const kindFor = (n: number): "float" | "int" =>
+      existing?.kind === "int" && Number.isInteger(n) ? "int" : numberKind;
     if (typeof raw === "number") {
-      setAliased(this.node, paths, canonical, raw, numberKind);
+      setAliased(this.node, paths, canonical, raw, kindFor(raw));
       return;
     }
     const text = raw.trim();
     if (/^[-+]?[0-9]+(?:\.[0-9]+)?$/.test(text)) {
-      setAliased(this.node, paths, canonical, parseFloat(text), numberKind);
+      const n = parseFloat(text);
+      // an explicit decimal point in the input requests float styling
+      setAliased(this.node, paths, canonical, n, text.includes(".") ? numberKind : kindFor(n));
     } else {
       setAliased(this.node, paths, canonical, text, "str");
     }
@@ -365,6 +421,29 @@ export class BlockModel {
   setRotationRaw(raw: string | number): void {
     this.setRaw(PATHS.rotation, "rotation", raw, "float");
   }
+}
+
+/**
+ * Compute a moved/resized coordinate without destroying raw expressions
+ * (QA-A7): numeric raws move numerically (`base + delta`, rounded); strings
+ * that are not plain numbers (expressions like `548.0-65`, `%papi%` forms)
+ * get `+n`/`-n` appended so the plugin's runtime math is preserved instead
+ * of being flattened to a literal.
+ */
+export function offsetRawCoord(
+  raw: UScalarValue | undefined,
+  base: number,
+  delta: number,
+): string | number {
+  if (typeof raw === "string") {
+    const text = raw.trim();
+    if (!/^[-+]?[0-9]+(?:\.[0-9]+)?$/.test(text)) {
+      const d = Math.round(delta);
+      if (d === 0) return text;
+      return d > 0 ? `${text}+${d}` : `${text}${d}`;
+    }
+  }
+  return Math.round(base + delta);
 }
 
 /** Build a new block map with the plugin's canonical field order. */

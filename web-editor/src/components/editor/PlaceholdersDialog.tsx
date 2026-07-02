@@ -37,7 +37,10 @@ export function PlaceholdersDialog() {
           Preview values…
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[80vh] max-w-md overflow-y-auto">
+      <DialogContent
+        className="max-h-[80vh] max-w-md overflow-y-auto"
+        onEscapeKeyDown={() => (document.activeElement as HTMLElement | null)?.blur?.()}
+      >
         <DialogHeader>
           <DialogTitle>Placeholder preview values</DialogTitle>
           <DialogDescription>

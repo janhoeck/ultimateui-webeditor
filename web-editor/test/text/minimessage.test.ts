@@ -67,3 +67,43 @@ describe("parseMcText", () => {
     expect(parseMcText("a <b> c")).toEqual([{ text: "a <b> c" }]);
   });
 });
+
+describe("QA-C8: parser gaps", () => {
+  it("supports </font> as a close tag restoring the default font", () => {
+    expect(parseMcText("<font:editor>A</font>B")).toEqual([
+      { text: "A", font: "editor" },
+      { text: "B" },
+    ]);
+  });
+
+  it("tags are case-insensitive like MiniMessage", () => {
+    expect(parseMcText("<FONT:editor>A<Reset>B")).toEqual([
+      { text: "A", font: "editor" },
+      { text: "B" },
+    ]);
+  });
+
+  it("parses BungeeCord &x hex chains", () => {
+    expect(parseMcText("&x&f&f&5&5&f&fHi")).toEqual([
+      { text: "Hi", color: "ff55ff" },
+    ]);
+  });
+});
+
+describe("QA-C4: stray gradient close tags", () => {
+  it("a second close tag never repaints the finished gradient", () => {
+    const spans = parseMcText("<#ff0000>A</#00ff00>B</#0000ff>");
+    expect(spans[0]).toEqual({ text: "A", color: "ff0000", gradientTo: "00ff00" });
+    // span B keeps the gradient end color; the stray closer is ignored
+    expect(spans[1].text).toBe("B");
+    expect(spans[1].color).toBe("00ff00");
+    expect(spans[1].gradientTo).toBeUndefined();
+  });
+
+  it("a close tag with no opener leaves legacy-colored spans untouched", () => {
+    const spans = parseMcText("&cHello</#0000ff>World");
+    expect(spans[0]).toEqual({ text: "Hello", color: "ff5555" });
+    expect(spans[1]).toEqual({ text: "World", color: "ff5555" });
+    expect(spans.some((sp) => sp.gradientTo)).toBe(false);
+  });
+});

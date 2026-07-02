@@ -29,6 +29,15 @@ export const TEXT_VISUAL_HEIGHT_RATIO = 0.11667;
  */
 export const YAML_TO_CSS_ROTATION_SIGN = 1;
 
+/**
+ * Compact `type: image` group roots are shifted by +29 X / +248 Y when the
+ * plugin loads a page (applyImageLayoutOffsetFormatToLoadedBlocks EA:1033-1038,
+ * reversed on save EB:3872 — spec A.0/A.8-1). The file keeps the raw values;
+ * the preview must apply the same offset to match in-game positions (QA-C1).
+ */
+export const IMAGE_GROUP_OFFSET_X = 29;
+export const IMAGE_GROUP_OFFSET_Y = 248;
+
 export interface RenderElement {
   /** Path key: top-level index, then ".children.<i>" segments. */
   key: string;
@@ -100,6 +109,7 @@ function flattenBlock(
   resolve: PlaceholderResolver | undefined,
   animTick: number | undefined,
   out: RenderElement[],
+  components?: Record<string, string>,
 ): void {
   // Animation preview: sample keyframe overrides at the given tick.
   const anim = animTick !== undefined ? readAnimation(block) : undefined;
@@ -113,9 +123,12 @@ function flattenBlock(
   const pivotX = DEFAULT_PIVOT_X_RATIO * Math.max(1, width);
   const pivotY = DEFAULT_PIVOT_Y_RATIO * Math.max(1, height);
 
+  const type = block.type();
+  const imageOffsetX = type === "image" ? IMAGE_GROUP_OFFSET_X : 0;
+  const imageOffsetY = type === "image" ? IMAGE_GROUP_OFFSET_Y : 0;
   const local = translation(
-    (sample?.x ?? block.x(resolve)) + (sample?.offsetX ?? 0),
-    (sample?.y ?? block.y(resolve)) + (sample?.offsetY ?? 0),
+    (sample?.x ?? block.x(resolve)) + (sample?.offsetX ?? 0) + imageOffsetX,
+    (sample?.y ?? block.y(resolve)) + (sample?.offsetY ?? 0) + imageOffsetY,
   );
   let m = multiply(parentMatrix, local);
   if (rotation !== 0) {
@@ -126,8 +139,9 @@ function flattenBlock(
     );
   }
 
-  const type = block.type();
-  const itemToken = block.itemToken();
+  // The plugin resolves item tokens only for plain block/item types (QA-C7).
+  const itemToken =
+    type === "block" || type === "item" ? block.itemToken() : undefined;
   const opacity255 = sample?.opacity ?? block.opacity();
   const { alpha, hidden } = computeAlpha(type, opacity255, itemToken !== undefined);
 
@@ -174,15 +188,27 @@ function flattenBlock(
   });
 
   block.children().forEach((child, i) => {
-    flattenBlock(
-      child,
-      `${key}.children.${i}`,
-      m,
-      parentRotation + rotation,
-      resolve,
-      animTick,
-      out,
-    );
+    const childKey = `${key}.children.${i}`;
+    if (components && isComponentRef(child)) {
+      // Component references nested in children: expand for rendering just
+      // like top-level refs (QA-C2) — render-only, so mark them locked.
+      expandComponents([child], components).forEach((expanded, j) => {
+        const start = out.length;
+        flattenBlock(
+          expanded,
+          `${childKey}:c${j}`,
+          m,
+          parentRotation + rotation,
+          resolve,
+          animTick,
+          out,
+          components,
+        );
+        for (let k = start; k < out.length; k++) out[k].locked = true;
+      });
+      return;
+    }
+    flattenBlock(child, childKey, m, parentRotation + rotation, resolve, animTick, out, components);
   });
 }
 
@@ -212,11 +238,11 @@ export function flattenPage(
       // `component:` reference, so mark them locked (non-editable).
       expandComponents([block], components).forEach((expanded, j) => {
         const start = out.length;
-        flattenBlock(expanded, `${i}:c${j}`, IDENTITY, 0, resolve, animTick, out);
+        flattenBlock(expanded, `${i}:c${j}`, IDENTITY, 0, resolve, animTick, out, components);
         for (let k = start; k < out.length; k++) out[k].locked = true;
       });
     } else {
-      flattenBlock(block, String(i), IDENTITY, 0, resolve, animTick, out);
+      flattenBlock(block, String(i), IDENTITY, 0, resolve, animTick, out, components);
     }
   });
   return out

@@ -110,6 +110,69 @@ describe("setAnimationKeyframe / lossless writing rules", () => {
   });
 });
 
+describe("QA-B3: non-canonical tick keys", () => {
+  it("editing a keyframe stored as '7.0' updates it in place (no duplicate '7')", () => {
+    const doc = parseUiDocument(
+      "blocks:\n- type: block\n  editor_animation:\n    keyframes:\n      rotation:\n        '7.0': 15.0\n",
+    );
+    const block = new PageModel(doc).blocks()[0];
+    setAnimationKeyframe(block, "rotation", 7, 90, "linear");
+    const out = serializeUiDocument(doc);
+    expect(out).toContain("'7.0': 90.0");
+    expect(out).not.toContain("'7':");
+    expect(readAnimation(block)!.tracks.rotation).toEqual([{ tick: 7, value: 90 }]);
+  });
+
+  it("a hand-authored '450' key (clamped to 400 on read) can be deleted", () => {
+    const doc = parseUiDocument(
+      "blocks:\n- type: block\n  editor_animation:\n    keyframes:\n      rotation:\n        '450': 15.0\n        '10': 5.0\n",
+    );
+    const block = new PageModel(doc).blocks()[0];
+    // the UI sees this keyframe at its clamped tick 400
+    expect(readAnimation(block)!.tracks.rotation.map((k) => k.tick)).toEqual([10, 400]);
+    removeAnimationKeyframe(block, "rotation", 400);
+    expect(readAnimation(block)!.tracks.rotation.map((k) => k.tick)).toEqual([10]);
+    expect(serializeUiDocument(doc)).not.toContain("'450'");
+  });
+
+  it("removing the last keyframe keeps delay and unknown siblings", () => {
+    const doc = parseUiDocument(
+      [
+        "blocks:",
+        "- type: block",
+        "  editor_animation:",
+        "    delay: 5",
+        "    custom-flag: true",
+        "    keyframes:",
+        "      rotation:",
+        "        '0': 15.0",
+        "",
+      ].join("\n"),
+    );
+    const block = new PageModel(doc).blocks()[0];
+    removeAnimationKeyframe(block, "rotation", 0);
+    const out = serializeUiDocument(doc);
+    expect(out).toContain("  editor_animation:\n    delay: 5\n    custom-flag: true\n");
+    expect(out).not.toContain("keyframes");
+  });
+});
+
+describe("QA-B10: additive addx/addy keys on position keyframes", () => {
+  it("reads and rewrites addx/addy", () => {
+    const doc = parseUiDocument(
+      "blocks:\n- type: block\n  editor_animation:\n    keyframes:\n      position:\n        '0':\n          x: 1.0\n          y: 2.0\n          addx: 3.0\n          addy: 4.0\n",
+    );
+    const block = new PageModel(doc).blocks()[0];
+    const kf = readAnimation(block)!.tracks.position[0];
+    expect(kf.value).toEqual({ x: 1, y: 2, addx: 3, addy: 4 });
+    // rewrite the same keyframe (as the timeline does when moving it)
+    setAnimationKeyframe(block, "position", 0, kf.value, "linear");
+    const out = serializeUiDocument(doc);
+    expect(out).toContain("addx: 3.0");
+    expect(out).toContain("addy: 4.0");
+  });
+});
+
 describe("normalizeInterpolation", () => {
   it("maps plugin aliases", () => {
     expect(normalizeInterpolation("ease-in-out")).toBe("smooth");

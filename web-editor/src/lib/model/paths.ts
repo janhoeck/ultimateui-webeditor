@@ -43,6 +43,15 @@ export function readAliased(map: UMap, paths: readonly string[]): UScalarValue |
   return undefined;
 }
 
+/** The scalar NODE at the first defined alias path (kind/source inspection). */
+export function readAliasedScalar(map: UMap, paths: readonly string[]): UScalar | undefined {
+  for (const p of paths) {
+    const node = getPath(map, p);
+    if (isScalar(node) && node.value !== null) return node;
+  }
+  return undefined;
+}
+
 interface Located {
   parent: UMap;
   entry: UMapEntry;
@@ -92,9 +101,16 @@ export function setAliased(
   const segs = canonicalPath.split(".");
   let cur = map;
   for (let i = 0; i < segs.length - 1; i++) {
-    const child = getChild(cur, segs[i]);
-    if (isMap(child)) {
-      cur = child;
+    const entry = findEntry(cur, segs[i]);
+    if (entry && isMap(entry.value)) {
+      cur = entry.value;
+    } else if (entry) {
+      // The path exists but as a non-map (`position: 5`): replace it in
+      // place — appending a second `position:` key would emit YAML-invalid
+      // duplicate keys (QA-B5).
+      const created: UMap = { t: "map", entries: [] };
+      entry.value = created;
+      cur = created;
     } else {
       const created: UMap = { t: "map", entries: [] };
       cur.entries.push({ key: keyScalar(segs[i]), value: created });

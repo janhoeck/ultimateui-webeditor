@@ -15,6 +15,7 @@ import {
   ROUNDING_PRESETS,
   RoundingPreset,
   applyRoundingPreset,
+  normalizeHexColor,
   readRoundingPreset,
 } from "@/lib/model";
 import { useActivePage, useEditorStore } from "@/store/editor";
@@ -72,19 +73,37 @@ function TokenInput({
   value,
   placeholder,
   onCommit,
+  validate,
+  invalidHint,
 }: {
   id: string;
   label: string;
   value: string;
   placeholder?: string;
   onCommit: (v: string) => void;
+  validate?: (v: string) => boolean;
+  invalidHint?: string;
 }) {
   const [text, setText] = useState(value);
   const [prev, setPrev] = useState(value);
+  const [invalid, setInvalid] = useState(false);
   if (prev !== value) {
     setPrev(value);
     setText(value);
+    setInvalid(false);
   }
+  const commit = () => {
+    if (text === value) {
+      setInvalid(false);
+      return;
+    }
+    if (validate && !validate(text)) {
+      setInvalid(true);
+      return;
+    }
+    setInvalid(false);
+    onCommit(text);
+  };
   return (
     <div>
       <Label htmlFor={id} className="mb-1 block text-[11px] text-zinc-400">
@@ -94,21 +113,37 @@ function TokenInput({
         id={id}
         value={text}
         placeholder={placeholder}
+        aria-invalid={invalid || undefined}
         className="h-7 px-2 font-mono text-xs"
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
-            if (text !== value) onCommit(text);
+            commit();
             (e.target as HTMLInputElement).blur();
+          } else if (e.key === "Escape") {
+            setText(value);
+            setInvalid(false);
           }
           e.stopPropagation();
         }}
-        onBlur={() => {
-          if (text !== value) onCommit(text);
-        }}
+        onBlur={commit}
       />
+      {invalid && (
+        <p role="alert" className="mt-0.5 text-[10px] leading-3 text-red-400">
+          {invalidHint ?? "Invalid value — not saved."}
+        </p>
+      )}
     </div>
   );
+}
+
+/** Ensure the current file value stays visible even when it isn't in the workspace (QA-E5). */
+function withCurrentOption(
+  options: { value: string; label: string }[],
+  current: string | undefined,
+): { value: string; label: string }[] {
+  if (!current || options.some((o) => o.value === current)) return options;
+  return [...options, { value: current, label: `${current} (missing)` }];
 }
 
 export function DesignPanel() {
@@ -160,7 +195,7 @@ export function DesignPanel() {
             id="design-image"
             label="Image"
             value={block.imageName() ?? NONE}
-            options={imageOptions}
+            options={withCurrentOption(imageOptions, block.imageName())}
             onChange={(v) => edit((b) => b.setImageName(v === NONE ? "" : v))}
           />
         </Section>
@@ -200,13 +235,18 @@ export function DesignPanel() {
           label="Hover color (hex or 'none')"
           value={block.hoverValue("color") ?? ""}
           placeholder="none"
+          validate={(v) => {
+            const t = v.trim();
+            return t === "" || t.toLowerCase() === "none" || normalizeHexColor(t) !== null;
+          }}
+          invalidHint="Use a hex color or 'none' — not saved."
           onCommit={(v) => edit((b) => b.setHoverValue("color", v || undefined))}
         />
         <LabeledSelect
           id="design-hover-effect"
           label="Hover effect"
           value={block.hoverValue("effect") ?? NONE}
-          options={effectOptions}
+          options={withCurrentOption(effectOptions, block.hoverValue("effect"))}
           onChange={(v) => edit((b) => b.setHoverValue("effect", v === NONE ? undefined : v))}
         />
         {type === "image" && (
@@ -214,7 +254,7 @@ export function DesignPanel() {
             id="design-hover-image"
             label="Hover image"
             value={block.hoverValue("image") ?? NONE}
-            options={imageOptions}
+            options={withCurrentOption(imageOptions, block.hoverValue("image"))}
             onChange={(v) => edit((b) => b.setHoverValue("image", v === NONE ? undefined : v))}
           />
         )}

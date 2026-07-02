@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   evaluateExpression,
   ExpressionError,
+  isValidNumericInput,
   substitutePlaceholders,
   resolveNumericValue,
 } from "@/lib/expr";
@@ -95,5 +96,74 @@ describe("resolveNumericValue (raw field -> number for preview)", () => {
   it("returns undefined when it cannot resolve", () => {
     expect(resolveNumericValue("%unknown%")).toBeUndefined();
     expect(resolveNumericValue("not a number")).toBeUndefined();
+  });
+});
+
+describe("isValidNumericInput (QA-A2 property-field validation)", () => {
+  it("accepts plain numbers", () => {
+    for (const ok of ["0", "94", "-5", "+3", "1.5", "94.0", "1.", ".5"]) {
+      expect(isValidNumericInput(ok), ok).toBe(true);
+    }
+  });
+  it("accepts the expression forms found in real files", () => {
+    for (const ok of ["548.0-65", "(660/100)*36", "-1920/2", "1920 / 2 - 10"]) {
+      expect(isValidNumericInput(ok), ok).toBe(true);
+    }
+  });
+  it("accepts anything carrying a %placeholder% (runtime-resolved)", () => {
+    for (const ok of [
+      "%papi%",
+      "10 * %player_health%",
+      "10 * %player_health% MIN=1,MAX=20,DEFAULT=20%",
+      "%server_online,MIN=0,MAX=60%",
+    ]) {
+      expect(isValidNumericInput(ok), ok).toBe(true);
+    }
+  });
+  it("rejects garbage the plugin could not evaluate", () => {
+    for (const bad of ["abc", "-", "", "  ", "1.2.3", "1..2", "5/0", "12abc", "(1+2"]) {
+      expect(isValidNumericInput(bad), JSON.stringify(bad)).toBe(false);
+    }
+  });
+});
+
+describe("QA-C3: trailing MIN/MAX/DEFAULT constraint form (HANDOFF 4.11)", () => {
+  const resolver = (name: string) =>
+    ({ player_health: 15, over: 25, garbage: "12abc" } as Record<string, number | string>)[
+      name
+    ];
+
+  it("parses the documented `10 * %x% MIN=1,MAX=20,DEFAULT=20%` form", () => {
+    expect(
+      resolveNumericValue("10 * %player_health% MIN=1,MAX=20,DEFAULT=20%", resolver),
+    ).toBe(150);
+  });
+
+  it("clamps to MAX", () => {
+    expect(resolveNumericValue("10 * %over% MIN=1,MAX=20,DEFAULT=20%", resolver)).toBe(200);
+  });
+
+  it("falls back to DEFAULT for unknown placeholders", () => {
+    expect(resolveNumericValue("10 * %unknown% MIN=1,MAX=20,DEFAULT=20%", resolver)).toBe(
+      200,
+    );
+  });
+
+  it("rejects prefix-numeric garbage like Java (DEFAULT wins over '12abc')", () => {
+    expect(
+      substitutePlaceholders("%garbage,MIN=0,MAX=20,DEFAULT=7%", resolver),
+    ).toBe("7");
+  });
+
+  it("accepts whitespace as the constraint separator", () => {
+    expect(substitutePlaceholders("%player_health MIN=0 MAX=10%", resolver)).toBe("10");
+  });
+});
+
+describe("QA-C5: non-finite values never reach the canvas", () => {
+  it("returns undefined for NaN/Infinity raws", () => {
+    expect(resolveNumericValue(NaN)).toBeUndefined();
+    expect(resolveNumericValue(Infinity)).toBeUndefined();
+    expect(resolveNumericValue(-Infinity)).toBeUndefined();
   });
 });
