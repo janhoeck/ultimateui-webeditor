@@ -19,8 +19,10 @@ import { AlignPanel } from "./AlignPanel";
 import { CanvasViewport } from "./CanvasViewport";
 import { DesignPanel } from "./DesignPanel";
 import { EditorCanvas } from "./EditorCanvas";
+import { EffectsDialog } from "./EffectsDialog";
 import { LayersPanel } from "./LayersPanel";
 import { PropertiesPanel } from "./PropertiesPanel";
+import { TimelinePanel } from "./TimelinePanel";
 import { Toolbar } from "./Toolbar";
 
 function downloadText(fileName: string, text: string): void {
@@ -154,6 +156,7 @@ export function EditorShell() {
             >
               Export .zip
             </Button>
+            <EffectsDialog />
           </>
         )}
         <Separator orientation="vertical" className="h-6" />
@@ -215,17 +218,20 @@ export function EditorShell() {
       {/* Workspace */}
       <div className="flex min-h-0 flex-1">
         {page && <Toolbar />}
-        <main className="relative min-h-0 min-w-0 flex-1">
+        <main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           {page ? (
             <>
-              <CanvasViewport
-                contentWidth={page.screen().width}
-                contentHeight={page.screen().height}
-                onBackgroundClick={() => store.clearSelection()}
-              >
-                <EditorCanvas />
-              </CanvasViewport>
-              <AlignPanel />
+              <div className="relative min-h-0 flex-1">
+                <CanvasViewport
+                  contentWidth={page.screen().width}
+                  contentHeight={page.screen().height}
+                  onBackgroundClick={() => store.clearSelection()}
+                >
+                  <EditorCanvas />
+                </CanvasViewport>
+                <AlignPanel />
+              </div>
+              {store.tool === "animation" && <TimelinePanel />}
             </>
           ) : (
             <div className="grid h-full place-items-center">

@@ -100,4 +100,19 @@ describe("flattenPage", () => {
     );
     expect(flattenPage(page)[0].editorHidden).toBe(true);
   });
+
+  it("applies animation keyframe overrides at a given tick", () => {
+    const page = load("examples/transition.yml");
+    const atStart = flattenPage(page, undefined, 0).find((e) => e.key === "0")!;
+    const pivotStart = applyMatrix(atStart.matrix, atStart.pivotX, atStart.pivotY);
+    expect(pivotStart.x).toBeCloseTo(-3804 + atStart.pivotX);
+    const atEnd = flattenPage(page, undefined, 45).find((e) => e.key === "0")!;
+    // rotation still applies, so check the pivot-invariant point instead
+    const pivotEnd = applyMatrix(atEnd.matrix, atEnd.pivotX, atEnd.pivotY);
+    expect(pivotEnd.x).toBeCloseTo(1031 + atEnd.pivotX);
+    expect(pivotEnd.y).toBeCloseTo(874 + atEnd.pivotY);
+    // child inherits the parent's animated transform
+    const child = flattenPage(page, undefined, 45).find((e) => e.key === "0.children.0")!;
+    expect(child).toBeDefined();
+  });
 });

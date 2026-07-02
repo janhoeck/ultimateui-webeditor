@@ -1,5 +1,12 @@
 import { PlaceholderResolver } from "../expr";
-import { BlockModel, BlockType, HudAlignment, PageModel } from "../model";
+import {
+  BlockModel,
+  BlockType,
+  HudAlignment,
+  PageModel,
+  readAnimation,
+  sampleAnimation,
+} from "../model";
 import { IDENTITY, Mat, multiply, rotationDeg, translation } from "./matrix";
 
 /** Default rotation pivot ratios (GSR:60-61 — ≈ element center). */
@@ -89,17 +96,25 @@ function flattenBlock(
   parentMatrix: Mat,
   parentRotation: number,
   resolve: PlaceholderResolver | undefined,
+  animTick: number | undefined,
   out: RenderElement[],
 ): void {
-  const rawW = block.width(resolve);
-  const rawH = block.height(resolve);
+  // Animation preview: sample keyframe overrides at the given tick.
+  const anim = animTick !== undefined ? readAnimation(block) : undefined;
+  const sample = anim ? sampleAnimation(anim, animTick!) : undefined;
+
+  const rawW = sample?.width ?? block.width(resolve);
+  const rawH = sample?.height ?? block.height(resolve);
   const width = Math.abs(rawW);
   const height = Math.abs(rawH);
-  const rotation = block.rotation(resolve);
+  const rotation = sample?.rotation ?? block.rotation(resolve);
   const pivotX = DEFAULT_PIVOT_X_RATIO * Math.max(1, width);
   const pivotY = DEFAULT_PIVOT_Y_RATIO * Math.max(1, height);
 
-  const local = translation(block.x(resolve), block.y(resolve));
+  const local = translation(
+    (sample?.x ?? block.x(resolve)) + (sample?.offsetX ?? 0),
+    (sample?.y ?? block.y(resolve)) + (sample?.offsetY ?? 0),
+  );
   let m = multiply(parentMatrix, local);
   if (rotation !== 0) {
     const cssDeg = YAML_TO_CSS_ROTATION_SIGN * rotation;
@@ -111,7 +126,7 @@ function flattenBlock(
 
   const type = block.type();
   const itemToken = block.itemToken();
-  const opacity255 = block.opacity();
+  const opacity255 = sample?.opacity ?? block.opacity();
   const { alpha, hidden } = computeAlpha(type, opacity255, itemToken !== undefined);
 
   const hoverSection = block.section("hover");
@@ -157,7 +172,15 @@ function flattenBlock(
   });
 
   block.children().forEach((child, i) => {
-    flattenBlock(child, `${key}.children.${i}`, m, parentRotation + rotation, resolve, out);
+    flattenBlock(
+      child,
+      `${key}.children.${i}`,
+      m,
+      parentRotation + rotation,
+      resolve,
+      animTick,
+      out,
+    );
   });
 }
 
@@ -170,10 +193,11 @@ function flattenBlock(
 export function flattenPage(
   page: PageModel,
   resolve?: PlaceholderResolver,
+  animTick?: number,
 ): RenderElement[] {
   const out: RenderElement[] = [];
   page.blocks().forEach((block, i) => {
-    flattenBlock(block, String(i), IDENTITY, 0, resolve, out);
+    flattenBlock(block, String(i), IDENTITY, 0, resolve, animTick, out);
   });
   return out
     .map((el, i) => [el, i] as const)

@@ -57,6 +57,9 @@ export interface EditorState {
   /** Current color (Fill tool / new blocks), 6-hex. */
   activeColor: string;
   viewport: ViewportState;
+  /** Animation preview playhead in ticks; null = no preview. */
+  animTick: number | null;
+  animPlaying: boolean;
   /**
    * Bumped after every in-place document mutation so React re-renders;
    * the documents themselves are mutated (never replaced) to keep the
@@ -77,6 +80,8 @@ export interface EditorState {
   clearSelection(): void;
   setActiveColor(hex: string): void;
   setViewport(v: Partial<ViewportState>): void;
+  setAnimTick(tick: number | null): void;
+  setAnimPlaying(playing: boolean): void;
   touch(): void;
   closeAll(): void;
 
@@ -124,6 +129,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   selection: [],
   activeColor: "8f8f8f",
   viewport: { zoom: 0.4, panX: 40, panY: 40 },
+  animTick: null,
+  animPlaying: false,
   version: 0,
 
   openYamlFile(fileName, text, hint) {
@@ -247,6 +254,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set((s) => ({ viewport: { ...s.viewport, ...v } }));
   },
 
+  setAnimTick(tick) {
+    set({ animTick: tick });
+  },
+
+  setAnimPlaying(playing) {
+    set({ animPlaying: playing });
+  },
+
   touch() {
     set((s) => ({ version: s.version + 1 }));
   },
@@ -265,6 +280,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       selection: [],
       tool: "move",
       sidebarTab: "properties",
+      animTick: null,
+      animPlaying: false,
       version: 0,
     });
   },

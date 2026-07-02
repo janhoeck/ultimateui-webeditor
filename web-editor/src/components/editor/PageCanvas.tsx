@@ -14,6 +14,8 @@ export interface PageCanvasProps {
   showHidden?: boolean;
   /** Enable pointer events on elements (editing mode). */
   interactive?: boolean;
+  /** Animation preview playhead (ticks). */
+  animTick?: number;
 }
 
 function CursorOverlay({ x, y }: { x: number; y: number }) {
@@ -48,12 +50,13 @@ export function PageCanvas({
   version,
   showHidden,
   interactive,
+  animTick,
 }: PageCanvasProps) {
   const screen = page.screen();
   const elements = useMemo(
-    () => flattenPage(page),
+    () => flattenPage(page, undefined, animTick),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [page, version],
+    [page, version, animTick],
   );
   return (
     <div
