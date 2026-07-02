@@ -1,0 +1,213 @@
+"use client";
+
+import { ChangeEvent, useCallback, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Separator } from "@/components/ui/separator";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  loadSampleWorkspace,
+  serializePage,
+  useActivePage,
+  useEditorStore,
+} from "@/store/editor";
+import { CanvasViewport } from "./CanvasViewport";
+import { PageCanvas } from "./PageCanvas";
+
+function downloadText(fileName: string, text: string): void {
+  const blob = new Blob([text], { type: "text/yaml" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fileName;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export function EditorShell() {
+  const store = useEditorStore();
+  const page = useActivePage();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [dragOver, setDragOver] = useState(false);
+  const [loadingSamples, setLoadingSamples] = useState(false);
+
+  const openFiles = useCallback(
+    async (files: FileList | File[]) => {
+      for (const file of Array.from(files)) {
+        if (/\.(yml|yaml)$/i.test(file.name)) {
+          store.openYamlFile(file.name, await file.text());
+        } else if (/\.png$/i.test(file.name)) {
+          store.openImageFile(file.name, URL.createObjectURL(file));
+        }
+      }
+    },
+    [store],
+  );
+
+  const onFileInput = useCallback(
+    async (e: ChangeEvent<HTMLInputElement>) => {
+      if (e.target.files) await openFiles(e.target.files);
+      e.target.value = "";
+    },
+    [openFiles],
+  );
+
+  const pageNames = Object.keys(store.pages);
+
+  return (
+    <div
+      className="flex h-screen flex-col bg-[#0b0c0e] text-zinc-200"
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDragOver(true);
+      }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={async (e) => {
+        e.preventDefault();
+        setDragOver(false);
+        await openFiles(e.dataTransfer.files);
+      }}
+    >
+      {/* Top bar */}
+      <header className="flex h-12 shrink-0 items-center gap-3 border-b border-zinc-800 bg-[#101114] px-4">
+        <div className="flex items-center gap-2">
+          <div className="grid h-6 w-6 place-items-center rounded bg-gradient-to-br from-amber-400 to-orange-600 text-[11px] font-black text-black">
+            U
+          </div>
+          <span className="text-sm font-semibold tracking-wide text-zinc-100">
+            UltimateUI <span className="text-zinc-500">Web Editor</span>
+          </span>
+        </div>
+        <Separator orientation="vertical" className="h-6" />
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => fileInputRef.current?.click()}
+        >
+          Open files…
+        </Button>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".yml,.yaml,.png"
+          multiple
+          hidden
+          onChange={onFileInput}
+        />
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={loadingSamples}
+          onClick={async () => {
+            setLoadingSamples(true);
+            try {
+              await loadSampleWorkspace();
+            } finally {
+              setLoadingSamples(false);
+            }
+          }}
+        >
+          {loadingSamples ? "Loading…" : "Load sample UI"}
+        </Button>
+        {page && store.activePage && (
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() =>
+              downloadText(
+                `${store.activePage}.yml`,
+                serializePage(store.pages[store.activePage!]),
+              )
+            }
+          >
+            Export .yml
+          </Button>
+        )}
+        <div className="ml-auto flex items-center gap-3">
+          <Tabs value={store.mode} onValueChange={(v) => store.setMode(v as "gui" | "hud")}>
+            <TabsList className="h-8">
+              <TabsTrigger value="gui" className="px-3 text-xs">
+                GUI (cursor)
+              </TabsTrigger>
+              <TabsTrigger value="hud" className="px-3 text-xs">
+                HUD
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+        </div>
+      </header>
+
+      {/* Page tabs */}
+      {pageNames.length > 0 && (
+        <div className="flex h-9 shrink-0 items-center gap-1 border-b border-zinc-800 bg-[#0d0e11] px-3">
+          {pageNames.map((name) => (
+            <button
+              key={name}
+              onClick={() => store.setActivePage(name)}
+              className={`rounded-t px-3 py-1 text-xs transition-colors ${
+                store.activePage === name
+                  ? "bg-zinc-800 text-zinc-100"
+                  : "text-zinc-500 hover:bg-zinc-900 hover:text-zinc-300"
+              }`}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Canvas */}
+      <main className="relative min-h-0 flex-1">
+        {page ? (
+          <CanvasViewport
+            contentWidth={page.screen().width}
+            contentHeight={page.screen().height}
+          >
+            <PageCanvas
+              page={page}
+              images={store.images}
+              mode={store.mode}
+              version={store.version}
+            />
+          </CanvasViewport>
+        ) : (
+          <div className="grid h-full place-items-center">
+            <div className="max-w-md text-center">
+              <h1 className="mb-2 text-xl font-semibold text-zinc-100">
+                No page loaded
+              </h1>
+              <p className="mb-6 text-sm text-zinc-400">
+                Open UltimateUI <code className="text-zinc-300">.yml</code> pages and{" "}
+                <code className="text-zinc-300">.png</code> images (or drag &amp; drop
+                them anywhere), or load the bundled sample UI package.
+              </p>
+              <div className="flex justify-center gap-3">
+                <Button onClick={() => fileInputRef.current?.click()}>Open files…</Button>
+                <Button
+                  variant="secondary"
+                  disabled={loadingSamples}
+                  onClick={async () => {
+                    setLoadingSamples(true);
+                    try {
+                      await loadSampleWorkspace();
+                    } finally {
+                      setLoadingSamples(false);
+                    }
+                  }}
+                >
+                  {loadingSamples ? "Loading…" : "Load sample UI"}
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+        {dragOver && (
+          <div className="pointer-events-none absolute inset-0 z-50 grid place-items-center border-2 border-dashed border-sky-400/70 bg-sky-500/10">
+            <span className="rounded bg-black/70 px-4 py-2 text-sm text-sky-200">
+              Drop .yml pages / .png images to open
+            </span>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

@@ -1,0 +1,12 @@
+id: profile_transform
+name: Profile Transform
+type: scale
+amount-percent: 5
+scale-x: 2%
+scale-y: 2%
+move-x: 1
+move-y: 0
+opacity-delta: 0
+rotation-deg: 0
+duration-ms: 250
+interpolation: ease-out

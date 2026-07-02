@@ -128,3 +128,8 @@
     @apply font-sans;
   }
 }
+/* Minecraft-style canvas text (pixel font approximation of the MC HUD font) */
+.mc-text {
+  font-family: var(--font-mc), var(--font-geist-mono), monospace;
+  text-shadow: 0.08em 0.08em 0 rgba(0, 0, 0, 0.45);
+}

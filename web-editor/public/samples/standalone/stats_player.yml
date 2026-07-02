@@ -1,0 +1,116 @@
+name: Top Left Stats
+blocks:
+- type: rounded
+  id: block
+  name: Block
+  layer: 0.0
+  opacity: 106
+  color: '000000'
+  unicode: 
+  position:
+    x: 23.0
+    y: 22.0
+  size:
+    width: 332.0
+    height: 74.0
+  rounding:
+    unicode:
+      tl: <#000000>
+      tr: <#000000>
+      br: <#000000>
+      bl: <#000000>
+  visible: true
+  locked: false
+  aligned: left
+- type: block
+  id: item
+  name: Item
+  layer: 2.0
+  opacity: 255
+  color: ffffff
+  item: PLAYER_HEAD:Xqedii
+  unicode: 
+  position:
+    x: 7.0
+    y: -22.0
+  size:
+    width: 105.40237585548435
+    height: 105.40237585548435
+  visible: true
+  locked: false
+  aligned: left
+- type: text
+  id: text
+  name: Enter text
+  layer: 2.0
+  opacity: 255
+  color: ffffff
+  text: <font:default>%player_name%
+  align: left
+  position:
+    x: 99.0
+    y: 39.0
+  size:
+    width: 152.0
+    height: 154.28571428571428
+  visible: true
+  locked: false
+  aligned: left
+- type: text
+  id: text
+  name: 'Enter text #1'
+  layer: 3.0
+  opacity: 255
+  color: ffffff
+  text: <font:default>&7Lvl 10
+  align: left
+  position:
+    x: 98.0
+    y: 66.0
+  size:
+    width: 127.0
+    height: 128.57142857142856
+  visible: true
+  locked: false
+  aligned: left
+- type: rounded
+  id: block
+  name: 'Block #1'
+  layer: 4.0
+  opacity: 106
+  color: '000000'
+  unicode: 
+  position:
+    x: 22.0
+    y: 103.0
+  size:
+    width: 164.0
+    height: 35.0
+  visible: true
+  locked: false
+  rounding:
+    unicode:
+      tl: <#000000>
+      tr: <#000000>
+      br: <#000000>
+      bl: <#000000>
+  aligned: left
+- type: text
+  id: text
+  name: 'Enter text #1'
+  layer: 5.0
+  opacity: 255
+  color: ffffff
+  text: <font:default> <#f0d030>25M
+  align: left
+  position:
+    x: 31.0
+    y: 113.0
+  size:
+    width: 127.0
+    height: 128.57142857142856
+  visible: true
+  locked: false
+  aligned: left
+editor_meta:
+  image_layout_offset_v1: true

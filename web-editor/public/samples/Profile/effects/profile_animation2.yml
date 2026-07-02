@@ -1,0 +1,12 @@
+id: profile_animation2
+name: Profile Animation
+close-reversed: true
+type: move
+amount-percent: 0
+move-x: 0
+move-y: -200
+start-y: 200
+opacity-delta: 0
+rotation-deg: 0
+duration-ms: 450
+interpolation: ease-out

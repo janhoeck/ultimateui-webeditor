@@ -1,0 +1,232 @@
+name: Stats Display
+blocks:
+- type: text
+  id: text
+  name: Enter text
+  layer: 2.0
+  opacity: 255
+  color: ffffff
+  text: <font:default> 02:05
+  align: left
+  position:
+    x: 775.0
+    y: 30.0
+  size:
+    width: 128.0
+    height: 128.57142857142856
+  visible: true
+  locked: false
+  children:
+  - type: rounded
+    id: block
+    name: Block
+    layer: 1.0
+    opacity: 106
+    color: '000000'
+    unicode: 
+    position:
+      x: -12.0
+      y: -7.0
+    size:
+      width: 112.0
+      height: 30.0
+    rounding:
+      unicode:
+        tl: <#000000>
+        tr: <#000000>
+        br: <#000000>
+        bl: <#000000>
+    visible: true
+    locked: false
+- type: text
+  id: text
+  name: Enter text
+  layer: 2.0
+  opacity: 255
+  color: ffffff
+  text:  <#c4e4ff>25000
+  align: left
+  position:
+    x: 896.0
+    y: 30.0
+  size:
+    width: 128.0
+    height: 128.57142857142856
+  visible: true
+  locked: false
+  children:
+  - type: rounded
+    id: block
+    name: Block
+    layer: 1.0
+    opacity: 106
+    color: '000000'
+    unicode: 
+    position:
+      x: -12.0
+      y: -7.0
+    size:
+      width: 120.0
+      height: 30.0
+    rounding:
+      unicode:
+        tl: <#000000>
+        tr: <#000000>
+        br: <#000000>
+        bl: <#000000>
+    visible: true
+    locked: false
+- type: text
+  id: text
+  name: Enter text
+  layer: 2.0
+  opacity: 255
+  color: ffffff
+  text:  <#95e553>50
+  align: left
+  position:
+    x: 1026.0
+    y: 30.0
+  size:
+    width: 128.0
+    height: 128.57142857142856
+  visible: true
+  locked: false
+  children:
+  - type: rounded
+    id: block
+    name: Block
+    layer: 1.0
+    opacity: 106
+    color: '000000'
+    unicode: 
+    position:
+      x: -12.0
+      y: -7.0
+    size:
+      width: 86.0
+      height: 30.0
+    rounding:
+      unicode:
+        tl: <#000000>
+        tr: <#000000>
+        br: <#000000>
+        bl: <#000000>
+    visible: true
+    locked: false
+- type: text
+  id: text
+  name: Enter text
+  layer: 2.0
+  opacity: 255
+  color: ffffff
+  text:  <#f0d030>25M
+  align: left
+  position:
+    x: 1123.0
+    y: 31.0
+  size:
+    width: 128.0
+    height: 128.57142857142856
+  visible: true
+  locked: false
+  children:
+  - type: rounded
+    id: block
+    name: Block
+    layer: 1.0
+    opacity: 106
+    color: '000000'
+    unicode: 
+    position:
+      x: -12.0
+      y: -7.0
+    size:
+      width: 93.0
+      height: 30.0
+    rounding:
+      unicode:
+        tl: <#000000>
+        tr: <#000000>
+        br: <#000000>
+        bl: <#000000>
+    visible: true
+    locked: false
+- type: text
+  id: text
+  name: Enter text
+  layer: 2.0
+  opacity: 255
+  color: ffffff
+  text:  Example Event Message will be here!
+  align: left
+  position:
+    x: 1086.0
+    y: 66.0
+  size:
+    width: 128.0
+    height: 128.57142857142856
+  visible: true
+  locked: false
+  children:
+  - type: rounded
+    id: block
+    name: Block
+    layer: 1.0
+    opacity: 106
+    color: '000000'
+    unicode: 
+    position:
+      x: -310.0
+      y: -7.0
+    size:
+      width: 418.0
+      height: 30.0
+    rounding:
+      unicode:
+        tl: <#000000>
+        tr: <#000000>
+        br: <#000000>
+        bl: <#000000>
+    visible: true
+    locked: false
+  text-wrap: 500
+- type: text
+  id: text
+  name: Enter text
+  layer: 2.0
+  opacity: 255
+  color: ffffff
+  text: <#dbb039><font:default>Example player objective
+  align: center
+  position:
+    x: 920.0
+    y: 104.0
+  size:
+    width: 128.0
+    height: 128.57142857142856
+  visible: true
+  locked: false
+  children:
+  - type: rounded
+    id: block
+    name: Block
+    layer: 1.0
+    opacity: 106
+    color: '000000'
+    unicode: 
+    position:
+      x: -74.0
+      y: -7.0
+    size:
+      width: 278.0
+      height: 30.0
+    rounding:
+      unicode:
+        tl: <#000000>
+        tr: <#000000>
+        br: <#000000>
+        bl: <#000000>
+    visible: true
+    locked: false
+  text-wrap: 500

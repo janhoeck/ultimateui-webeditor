@@ -1,0 +1,176 @@
+import { PlaceholderResolver } from "../expr";
+import { BlockModel, BlockType, HudAlignment, PageModel } from "../model";
+import { IDENTITY, Mat, multiply, rotationDeg, translation } from "./matrix";
+
+/** Default rotation pivot ratios (GSR:60-61 — ≈ element center). */
+export const DEFAULT_PIVOT_X_RATIO = 0.5075;
+export const DEFAULT_PIVOT_Y_RATIO = 0.469;
+
+/**
+ * A text glyph's visual height relative to its size box (toInternalTextTopY,
+ * GSR:1795-1799): fontSize ≈ 0.11667 × box height.
+ */
+export const TEXT_VISUAL_HEIGHT_RATIO = 0.11667;
+
+/**
+ * YAML rotation → CSS rotation sign. The plugin negates the YAML value before
+ * building the quaternion (GSR:2543); combined with the HUD's mirrored/y-up
+ * screen mapping this comes out clockwise-positive on screen, matching CSS.
+ * Flip this single constant if in-game comparison shows the opposite.
+ */
+export const YAML_TO_CSS_ROTATION_SIGN = 1;
+
+export interface RenderElement {
+  /** Path key: top-level index, then ".children.<i>" segments. */
+  key: string;
+  block: BlockModel;
+  type: BlockType;
+  /** Absolute box size in virtual px (negative sizes folded into mirror*). */
+  width: number;
+  height: number;
+  mirrorX: boolean;
+  mirrorY: boolean;
+  /** Maps the local (0,0)-(w,h) box into world/canvas space. */
+  matrix: Mat;
+  /** Own YAML rotation (degrees). */
+  rotationDeg: number;
+  /** Accumulated YAML rotation including ancestors. */
+  totalRotationDeg: number;
+  /** Rotation origin offset inside the local box. */
+  pivotX: number;
+  pivotY: number;
+  layer: number;
+  opacity255: number;
+  /** Effective render alpha (spawn gate, text floor 5, item binary, image tiles opaque). */
+  alpha: number;
+  /** Runtime-hidden (opacity spawn gate). */
+  hidden: boolean;
+  /** Editor visibility toggle (visible: false). */
+  editorHidden: boolean;
+  /** Editor lock flag. */
+  locked: boolean;
+  colorHex: string | null;
+  text?: string;
+  unicode?: string;
+  font?: string;
+  textAlign: "left" | "center" | "right";
+  textWrap?: number;
+  itemToken?: string;
+  imageName?: string;
+  hoverImageName?: string;
+  hudAligned?: HudAlignment;
+  rounded: boolean;
+}
+
+function computeAlpha(type: BlockType, opacity255: number, hasItem: boolean): {
+  alpha: number;
+  hidden: boolean;
+} {
+  if (type === "image") {
+    // Compact images expand to opaque glyph tiles; the stored opacity belongs
+    // to the invisible hitbox container (B.4/D).
+    return { alpha: 1, hidden: false };
+  }
+  if (opacity255 <= 0) return { alpha: 0, hidden: true };
+  if (type === "hitbox") return { alpha: 0, hidden: true };
+  if (hasItem) return { alpha: 1, hidden: false }; // ItemDisplay: binary opacity
+  // TextDisplay path clamps to a floor of 5 (HS:345-347).
+  return { alpha: Math.max(5, Math.min(255, opacity255)) / 255, hidden: false };
+}
+
+function flattenBlock(
+  block: BlockModel,
+  key: string,
+  parentMatrix: Mat,
+  parentRotation: number,
+  resolve: PlaceholderResolver | undefined,
+  out: RenderElement[],
+): void {
+  const rawW = block.width(resolve);
+  const rawH = block.height(resolve);
+  const width = Math.abs(rawW);
+  const height = Math.abs(rawH);
+  const rotation = block.rotation(resolve);
+  const pivotX = DEFAULT_PIVOT_X_RATIO * Math.max(1, width);
+  const pivotY = DEFAULT_PIVOT_Y_RATIO * Math.max(1, height);
+
+  const local = translation(block.x(resolve), block.y(resolve));
+  let m = multiply(parentMatrix, local);
+  if (rotation !== 0) {
+    const cssDeg = YAML_TO_CSS_ROTATION_SIGN * rotation;
+    m = multiply(
+      m,
+      multiply(translation(pivotX, pivotY), multiply(rotationDeg(cssDeg), translation(-pivotX, -pivotY))),
+    );
+  }
+
+  const type = block.type();
+  const itemToken = block.itemToken();
+  const opacity255 = block.opacity();
+  const { alpha, hidden } = computeAlpha(type, opacity255, itemToken !== undefined);
+
+  const hoverSection = block.section("hover");
+  const hoverImage =
+    hoverSection?.t === "map"
+      ? hoverSection.entries.find((e) => String(e.key.value) === "image")
+      : undefined;
+
+  out.push({
+    key,
+    block,
+    type,
+    width,
+    height,
+    mirrorX: rawW < 0,
+    mirrorY: rawH < 0,
+    matrix: m,
+    rotationDeg: rotation,
+    totalRotationDeg: parentRotation + rotation,
+    pivotX,
+    pivotY,
+    layer: block.layer(resolve),
+    opacity255,
+    alpha,
+    hidden,
+    editorHidden: !block.visible(),
+    locked: block.locked(),
+    colorHex: block.colorHex(),
+    text: block.text(),
+    unicode: block.unicode(),
+    font: block.font(),
+    textAlign: block.textAlign(),
+    textWrap: block.textWrap(),
+    itemToken,
+    imageName: block.imageName(),
+    hoverImageName:
+      hoverImage && hoverImage.value.t === "scalar"
+        ? String(hoverImage.value.value ?? "")
+        : undefined,
+    hudAligned: block.hudAligned(),
+    rounded: type === "rounded" || type === "block_rounded",
+  });
+
+  block.children().forEach((child, i) => {
+    flattenBlock(child, `${key}.children.${i}`, m, parentRotation + rotation, resolve, out);
+  });
+}
+
+/**
+ * Flatten a page's block tree into world-space render elements, sorted by
+ * ascending layer (stable: document order breaks ties). Layers are absolute —
+ * a child can render behind its parent, matching the plugin where every
+ * element is an independent HUD entity.
+ */
+export function flattenPage(
+  page: PageModel,
+  resolve?: PlaceholderResolver,
+): RenderElement[] {
+  const out: RenderElement[] = [];
+  page.blocks().forEach((block, i) => {
+    flattenBlock(block, String(i), IDENTITY, 0, resolve, out);
+  });
+  return out
+    .map((el, i) => [el, i] as const)
+    .sort(([a, ai], [b, bi]) => (a.layer !== b.layer ? a.layer - b.layer : ai - bi))
+    .map(([el]) => el);
+}

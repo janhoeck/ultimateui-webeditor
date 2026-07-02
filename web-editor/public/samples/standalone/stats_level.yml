@@ -1,0 +1,77 @@
+name: Level
+blocks:
+- type: text
+  id: text
+  name: Enter text
+  layer: 3.0
+  opacity: 255
+  color: ffffff
+  text: <font:default>Exp 90/250
+  align: center
+  position:
+    x: 898.0
+    y: 961.0
+  size:
+    width: 125.0
+    height: 128.57142857142856
+  visible: true
+  locked: false
+- type: text
+  id: text
+  name: Enter text
+  layer: 2.0
+  opacity: 255
+  color: ffffff
+  text: <font:default><#f0d030>Level 3
+  align: center
+  position:
+    x: 872.0
+    y: 916.0
+  size:
+    width: 175.0
+    height: 180.0
+  visible: true
+  locked: false
+- type: rounded
+  id: block
+  name: Block
+  layer: 2.0
+  opacity: 255
+  color: 5aa6ff
+  unicode: 
+  position:
+    x: 630.0
+    y: 953.0
+  size:
+    width: (660/100)*36
+    height: 36.0
+  rounding:
+    unicode:
+      tl: <#5aa6ff>
+      tr: <#5aa6ff>
+      br: <#5aa6ff>
+      bl: <#5aa6ff>
+  visible: true
+  locked: false
+  children: []
+- type: rounded
+  id: block
+  name: Block
+  layer: 1.0
+  opacity: 106
+  color: '000000'
+  unicode: 
+  position:
+    x: 630.0
+    y: 953.0
+  size:
+    width: 660.0
+    height: 36.0
+  rounding:
+    unicode:
+      tl: <#000000>
+      tr: <#000000>
+      br: <#000000>
+      bl: <#000000>
+  visible: true
+  locked: false

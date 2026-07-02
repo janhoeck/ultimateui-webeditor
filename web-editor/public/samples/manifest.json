@@ -1,0 +1,43 @@
+{
+  "pages": [
+    { "name": "profile", "path": "/samples/Profile/pages/profile.yml" },
+    { "name": "profile_rtp", "path": "/samples/Profile/pages/profile_rtp.yml" },
+    { "name": "stats_scoreboard", "path": "/samples/standalone/stats_scoreboard.yml" },
+    { "name": "stats_display", "path": "/samples/standalone/stats_display.yml" },
+    { "name": "stats_player", "path": "/samples/standalone/stats_player.yml" },
+    { "name": "stats_level", "path": "/samples/standalone/stats_level.yml" },
+    { "name": "transition", "path": "/samples/standalone/transition.yml" }
+  ],
+  "effects": [
+    { "name": "profile_animation", "path": "/samples/Profile/effects/profile_animation.yml" },
+    { "name": "profile_animation2", "path": "/samples/Profile/effects/profile_animation2.yml" },
+    { "name": "profile_transform", "path": "/samples/Profile/effects/profile_transform.yml" }
+  ],
+  "images": [
+    { "name": "chest", "path": "/samples/Profile/images/chest.png" },
+    { "name": "chest_active", "path": "/samples/Profile/images/chest_active.png" },
+    { "name": "close", "path": "/samples/Profile/images/close.png" },
+    { "name": "crafting", "path": "/samples/Profile/images/crafting.png" },
+    { "name": "crafting_active", "path": "/samples/Profile/images/crafting_active.png" },
+    { "name": "enchant", "path": "/samples/Profile/images/enchant.png" },
+    { "name": "enchant_active", "path": "/samples/Profile/images/enchant_active.png" },
+    { "name": "end", "path": "/samples/Profile/images/end.png" },
+    { "name": "end_active", "path": "/samples/Profile/images/end_active.png" },
+    { "name": "friends", "path": "/samples/Profile/images/friends.png" },
+    { "name": "friends_active", "path": "/samples/Profile/images/friends_active.png" },
+    { "name": "furnace", "path": "/samples/Profile/images/furnace.png" },
+    { "name": "furnace_active", "path": "/samples/Profile/images/furnace_active.png" },
+    { "name": "nether", "path": "/samples/Profile/images/nether.png" },
+    { "name": "nether_active", "path": "/samples/Profile/images/nether_active.png" },
+    { "name": "overworld", "path": "/samples/Profile/images/overworld.png" },
+    { "name": "overworld_active", "path": "/samples/Profile/images/overworld_active.png" },
+    { "name": "portal", "path": "/samples/Profile/images/portal.png" },
+    { "name": "portal_active", "path": "/samples/Profile/images/portal_active.png" },
+    { "name": "settings", "path": "/samples/Profile/images/settings.png" },
+    { "name": "settings_active", "path": "/samples/Profile/images/settings_active.png" },
+    { "name": "store", "path": "/samples/Profile/images/store.png" },
+    { "name": "store_active", "path": "/samples/Profile/images/store_active.png" },
+    { "name": "world", "path": "/samples/Profile/images/world.png" },
+    { "name": "world_active", "path": "/samples/Profile/images/world_active.png" }
+  ]
+}
