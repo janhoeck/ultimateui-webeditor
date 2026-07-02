@@ -63,8 +63,11 @@ function pushComment(comment: string, indent: number, lines: string[]): void {
 }
 
 function emitMap(map: UMap, indent: number, lines: string[]): void {
-  if (map.flow || map.entries.length === 0) {
-    lines.push(" ".repeat(indent) + flowText(map));
+  // SnakeYAML block-style dump: flow only ever appears for EMPTY collections
+  // ({} / []); a collection that gains items switches to block style, exactly
+  // like the plugin's own save.
+  if (map.entries.length === 0) {
+    lines.push(" ".repeat(indent) + "{}");
     return;
   }
   const pad = " ".repeat(indent);
@@ -77,7 +80,7 @@ function emitMap(map: UMap, indent: number, lines: string[]): void {
     if (value.t === "scalar") {
       const text = scalarText(value);
       lines.push(pad + key + ":" + (text === "" ? "" : ` ${text}`) + trailing);
-    } else if (value.flow || isEmptyCollection(value)) {
+    } else if (isEmptyCollection(value)) {
       lines.push(pad + key + `: ${flowText(value)}` + trailing);
     } else if (value.t === "map") {
       lines.push(pad + key + ":" + trailing);
@@ -91,8 +94,8 @@ function emitMap(map: UMap, indent: number, lines: string[]): void {
 }
 
 function emitSeq(seq: USeq, indent: number, lines: string[]): void {
-  if (seq.flow || seq.items.length === 0) {
-    lines.push(" ".repeat(indent) + flowText(seq));
+  if (seq.items.length === 0) {
+    lines.push(" ".repeat(indent) + "[]");
     return;
   }
   const pad = " ".repeat(indent);
@@ -100,7 +103,7 @@ function emitSeq(seq: USeq, indent: number, lines: string[]): void {
     if (item.t === "scalar") {
       const text = scalarText(item);
       lines.push(pad + "-" + (text === "" ? "" : ` ${text}`));
-    } else if (item.flow || isEmptyCollection(item)) {
+    } else if (isEmptyCollection(item)) {
       lines.push(pad + `- ${flowText(item)}`);
     } else {
       // Emit the collection at indent+2, then splice "- " into the first line.

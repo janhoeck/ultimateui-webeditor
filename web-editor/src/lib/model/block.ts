@@ -1,0 +1,319 @@
+import {
+  UMap,
+  UNode,
+  UScalarValue,
+  getChild,
+  isMap,
+  isSeq,
+  uscalar,
+} from "../uiyaml";
+import { PlaceholderResolver, resolveNumericValue } from "../expr";
+import { getPath, readAliased, setAliased } from "./paths";
+import { normalizeHexColor } from "./color";
+import { readOpacity } from "./opacity";
+
+/**
+ * Renderable block types (isRenderableBlockType GSR:94-96 + isRoundedType
+ * GUS:1427-1430). `image` is the compact on-disk form (A.4); unknown types
+ * fall back to `block`.
+ */
+export type BlockType =
+  | "block"
+  | "item"
+  | "text"
+  | "hitbox"
+  | "rounded"
+  | "block_rounded"
+  | "image";
+
+const KNOWN_TYPES = new Set<BlockType>([
+  "block",
+  "item",
+  "text",
+  "hitbox",
+  "rounded",
+  "block_rounded",
+  "image",
+]);
+
+export type HudAlignment = "left" | "center" | "right";
+
+// Alias fallback chains from decompiled-semantics.md A.2 (params.* variants
+// are resolved during component expansion, not here).
+const PATHS = {
+  layer: ["layer", "size.depth", "depth"],
+  opacity: ["opacity"],
+  color: ["color", "style.color"],
+  x: ["position.x", "x"],
+  y: ["position.y", "y"],
+  width: ["size.width", "width", "scale.width"],
+  height: ["size.height", "height", "scale.height"],
+  rotation: ["rotation", "rotate"],
+  text: ["text"],
+  unicode: ["unicode"],
+  font: ["font", "style.font", "text.font"],
+  textAlign: ["align", "textAlign", "text.align"],
+  hudAligned: ["aligned", "position.align", "hudAligned", "hud.aligned", "anchor", "hud.anchor"],
+  textWrap: ["text-wrap", "textWrap", "text.wrap"],
+  item: ["item", "item.material", "material"],
+  image: ["image"],
+  id: ["id"],
+  name: ["name"],
+  visible: ["visible"],
+  locked: ["locked"],
+} as const;
+
+export class BlockModel {
+  constructor(readonly node: UMap) {}
+
+  // -- reading ---------------------------------------------------------------
+
+  raw(paths: readonly string[]): UScalarValue | undefined {
+    return readAliased(this.node, paths);
+  }
+
+  type(): BlockType {
+    const t = String(this.raw(["type"]) ?? "block").toLowerCase();
+    return (KNOWN_TYPES.has(t as BlockType) ? t : "block") as BlockType;
+  }
+
+  id(): string | undefined {
+    const v = this.raw(PATHS.id);
+    return v === undefined ? undefined : String(v);
+  }
+
+  name(): string | undefined {
+    const v = this.raw(PATHS.name);
+    return v === undefined ? undefined : String(v);
+  }
+
+  private numeric(
+    paths: readonly string[],
+    fallback: number,
+    resolve?: PlaceholderResolver,
+  ): number {
+    const raw = this.raw(paths);
+    if (raw === undefined || typeof raw === "boolean") return fallback;
+    return resolveNumericValue(raw, resolve) ?? fallback;
+  }
+
+  xRaw(): UScalarValue | undefined {
+    return this.raw(PATHS.x);
+  }
+  yRaw(): UScalarValue | undefined {
+    return this.raw(PATHS.y);
+  }
+  widthRaw(): UScalarValue | undefined {
+    return this.raw(PATHS.width);
+  }
+  heightRaw(): UScalarValue | undefined {
+    return this.raw(PATHS.height);
+  }
+
+  x(resolve?: PlaceholderResolver): number {
+    return this.numeric(PATHS.x, 0, resolve);
+  }
+  y(resolve?: PlaceholderResolver): number {
+    return this.numeric(PATHS.y, 0, resolve);
+  }
+  /** Default 20 (GSR:1027-1028). Negative values mean mirroring (A.8-9). */
+  width(resolve?: PlaceholderResolver): number {
+    return this.numeric(PATHS.width, 20, resolve);
+  }
+  height(resolve?: PlaceholderResolver): number {
+    return this.numeric(PATHS.height, 20, resolve);
+  }
+  layer(resolve?: PlaceholderResolver): number {
+    return this.numeric(PATHS.layer, 0, resolve);
+  }
+  rotation(resolve?: PlaceholderResolver): number {
+    return this.numeric(PATHS.rotation, 0, resolve);
+  }
+
+  opacity(): number {
+    const raw = this.raw(PATHS.opacity);
+    return readOpacity(typeof raw === "boolean" ? undefined : raw ?? undefined);
+  }
+
+  colorHex(): string | null {
+    const raw = this.raw(PATHS.color);
+    if (raw === undefined || typeof raw === "boolean") return null;
+    return normalizeHexColor(raw as string | number);
+  }
+
+  text(): string | undefined {
+    const v = this.raw(PATHS.text);
+    return v === undefined ? undefined : String(v);
+  }
+
+  unicode(): string | undefined {
+    const v = this.raw(PATHS.unicode);
+    return v === undefined ? undefined : String(v);
+  }
+
+  font(): string | undefined {
+    const v = this.raw(PATHS.font);
+    return v === undefined ? undefined : String(v);
+  }
+
+  /** Text alignment (readTextAlignment GSR:1336-1345), default center. */
+  textAlign(): "left" | "center" | "right" {
+    const v = String(this.raw(PATHS.textAlign) ?? "").toLowerCase();
+    if (v === "left" || v === "start") return "left";
+    if (v === "right" || v === "end") return "right";
+    return "center";
+  }
+
+  /**
+   * HUD anchor (readHudAlignment/parseHudAlignment GSR:1348-1385): collapses
+   * to horizontal left/center/right; vertical tokens ignored; numeric
+   * sentinels 10000=left, 30000=right. Undefined when not set.
+   */
+  hudAligned(): HudAlignment | undefined {
+    const raw = this.raw(PATHS.hudAligned);
+    if (raw === undefined) return undefined;
+    if (typeof raw === "number") {
+      if (raw === 10000) return "left";
+      if (raw === 30000) return "right";
+      return "center";
+    }
+    const s = String(raw).toLowerCase().replace(/[-_]/g, " ");
+    if (s.includes("left")) return "left";
+    if (s.includes("right")) return "right";
+    if (s.includes("center") || s.includes("middle")) return "center";
+    return "center";
+  }
+
+  textWrap(): number | undefined {
+    const raw = this.raw(PATHS.textWrap);
+    const n = typeof raw === "number" ? raw : undefined;
+    return n !== undefined && n > 0 ? n : undefined;
+  }
+
+  itemToken(): string | undefined {
+    const v = this.raw(PATHS.item);
+    return v === undefined ? undefined : String(v);
+  }
+
+  imageName(): string | undefined {
+    const v = this.raw(PATHS.image);
+    return v === undefined ? undefined : String(v);
+  }
+
+  visible(): boolean {
+    const v = this.raw(PATHS.visible);
+    return typeof v === "boolean" ? v : true;
+  }
+
+  locked(): boolean {
+    const v = this.raw(PATHS.locked);
+    return typeof v === "boolean" ? v : false;
+  }
+
+  children(): BlockModel[] {
+    const node = getChild(this.node, "children");
+    if (!isSeq(node)) return [];
+    return node.items.filter(isMap).map((m) => new BlockModel(m));
+  }
+
+  /** Raw child node access (hover, actions, rounding, ... panels use this). */
+  section(path: string): UNode | undefined {
+    return getPath(this.node, path);
+  }
+
+  // -- writing ---------------------------------------------------------------
+
+  setX(value: number): void {
+    setAliased(this.node, PATHS.x, "position.x", value, "float");
+  }
+  setY(value: number): void {
+    setAliased(this.node, PATHS.y, "position.y", value, "float");
+  }
+  setWidth(value: number): void {
+    setAliased(this.node, PATHS.width, "size.width", value, "float");
+  }
+  setHeight(value: number): void {
+    setAliased(this.node, PATHS.height, "size.height", value, "float");
+  }
+  setLayer(value: number): void {
+    setAliased(this.node, PATHS.layer, "layer", value, "float");
+  }
+  setRotation(value: number): void {
+    setAliased(this.node, PATHS.rotation, "rotation", value, "float");
+  }
+  setOpacity(value255: number): void {
+    setAliased(this.node, PATHS.opacity, "opacity", readOpacity(value255), "int");
+  }
+  setColorHex(hex: string): void {
+    const normalized = normalizeHexColor(hex);
+    if (!normalized) throw new Error(`Invalid hex color: ${hex}`);
+    setAliased(this.node, PATHS.color, "color", normalized, "str");
+  }
+  setText(text: string): void {
+    setAliased(this.node, PATHS.text, "text", text, "str");
+  }
+  setId(id: string): void {
+    setAliased(this.node, PATHS.id, "id", id, "str");
+  }
+  setName(name: string): void {
+    setAliased(this.node, PATHS.name, "name", name, "str");
+  }
+  setVisible(v: boolean): void {
+    setAliased(this.node, PATHS.visible, "visible", v, "bool");
+  }
+  setLocked(v: boolean): void {
+    setAliased(this.node, PATHS.locked, "locked", v, "bool");
+  }
+}
+
+/** Build a new block map with the plugin's canonical field order. */
+export function createBlockNode(type: BlockType, layer: number): UMap {
+  const entries = (pairs: [string, UScalarValue, "str" | "int" | "float" | "bool"][]) =>
+    pairs.map(([k, v, kind]) => ({
+      key: uscalar(k, "str"),
+      value: uscalar(v, kind),
+    }));
+  const base: UMap = { t: "map", entries: [] };
+  const defaultNames: Record<string, string> = {
+    block: "Block",
+    rounded: "Block",
+    block_rounded: "Block",
+    text: "Enter text",
+    image: "Image",
+    item: "Item",
+    hitbox: "Hitbox",
+  };
+  base.entries.push(
+    ...entries([
+      ["type", type === "item" ? "block" : type, "str"],
+      ["id", type === "item" ? "item" : type === "image" ? "img" : type, "str"],
+      ["name", defaultNames[type] ?? "Block", "str"],
+      ["layer", layer, "float"],
+      ["opacity", type === "image" ? 0 : 255, "int"],
+      ["color", type === "text" || type === "image" ? "ffffff" : "8f8f8f", "str"],
+    ]),
+  );
+  if (type === "text") {
+    base.entries.push(
+      ...entries([
+        ["font", "default", "str"],
+        ["align", "center", "str"],
+        ["text", "New text", "str"],
+      ]),
+    );
+  }
+  if (type === "item") {
+    base.entries.push(...entries([["item", "DIAMOND", "str"]]));
+  }
+  if (type === "image") {
+    base.entries.push(...entries([["align", "left", "str"]]));
+  }
+  const model = new BlockModel(base);
+  model.setX(910);
+  model.setY(490);
+  model.setWidth(type === "text" ? 125 : 100);
+  model.setHeight(type === "text" ? 900 / 7 : 100);
+  model.setVisible(true);
+  model.setLocked(false);
+  return base;
+}

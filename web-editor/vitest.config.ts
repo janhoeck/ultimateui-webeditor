@@ -8,8 +8,8 @@ export default defineConfig({
   },
   test: {
     globals: true,
+    // UI test files opt into jsdom via a `// @vitest-environment jsdom` docblock.
     environment: "node",
-    environmentMatchGlobs: [["test/ui/**", "jsdom"]],
     setupFiles: ["./test/setup.ts"],
   },
 });
