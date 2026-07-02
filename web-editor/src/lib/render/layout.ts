@@ -32,6 +32,11 @@ export interface RenderElement {
   mirrorY: boolean;
   /** Maps the local (0,0)-(w,h) box into world/canvas space. */
   matrix: Mat;
+  /**
+   * The parent chain's transform (world <- parent-local). Block x/y live in
+   * parent-local space, so drags convert screen deltas through its inverse.
+   */
+  parentMatrix: Mat;
   /** Own YAML rotation (degrees). */
   rotationDeg: number;
   /** Accumulated YAML rotation including ancestors. */
@@ -124,6 +129,7 @@ function flattenBlock(
     mirrorX: rawW < 0,
     mirrorY: rawH < 0,
     matrix: m,
+    parentMatrix,
     rotationDeg: rotation,
     totalRotationDeg: parentRotation + rotation,
     pivotX,

@@ -4,6 +4,32 @@ import { PageModel } from "@/lib/model";
 
 export type ViewMode = "gui" | "hud";
 
+export type EditorTool =
+  | "move"
+  | "scale"
+  | "align"
+  | "fill"
+  | "picker"
+  | "zoom"
+  | "text"
+  | "action"
+  | "animation";
+
+/** Matches the plugin's editor.history.undo-limit default. */
+export const UNDO_LIMIT = 50;
+
+interface HistoryEntry {
+  pageName: string;
+  before: string;
+  after: string;
+}
+
+export interface ViewportState {
+  zoom: number;
+  panX: number;
+  panY: number;
+}
+
 export interface EditorState {
   /** Parsed page documents by page name (filename without .yml). */
   pages: Record<string, UDocument>;
@@ -13,6 +39,12 @@ export interface EditorState {
   images: Record<string, string>;
   activePage: string | undefined;
   mode: ViewMode;
+  tool: EditorTool;
+  /** Selected block path keys ("3", "0.children.1"). */
+  selection: string[];
+  /** Current color (Fill tool / new blocks), 6-hex. */
+  activeColor: string;
+  viewport: ViewportState;
   /**
    * Bumped after every in-place document mutation so React re-renders;
    * the documents themselves are mutated (never replaced) to keep the
@@ -24,8 +56,23 @@ export interface EditorState {
   openImageFile(fileName: string, url: string): string;
   setActivePage(name: string): void;
   setMode(mode: ViewMode): void;
+  setTool(tool: EditorTool): void;
+  setSelection(keys: string[]): void;
+  toggleSelected(key: string): void;
+  clearSelection(): void;
+  setActiveColor(hex: string): void;
+  setViewport(v: Partial<ViewportState>): void;
   touch(): void;
   closeAll(): void;
+
+  // -- undo/redo (text-snapshot transactions) --------------------------------
+  beginEdit(pageName?: string): void;
+  commitEdit(): void;
+  cancelEdit(): void;
+  undo(): void;
+  redo(): void;
+  canUndo(): boolean;
+  canRedo(): boolean;
 }
 
 function baseName(fileName: string): string {
@@ -40,12 +87,25 @@ function looksLikeEffect(doc: UDocument): boolean {
   return !keys.has("blocks") && keys.has("id") && (keys.has("duration-ms") || keys.has("type"));
 }
 
+interface PendingEdit {
+  pageName: string;
+  before: string;
+}
+
+let history: HistoryEntry[] = [];
+let historyIndex = 0; // number of applied entries
+let pending: PendingEdit | null = null;
+
 export const useEditorStore = create<EditorState>((set, get) => ({
   pages: {},
   effects: {},
   images: {},
   activePage: undefined,
   mode: "gui",
+  tool: "move",
+  selection: [],
+  activeColor: "8f8f8f",
+  viewport: { zoom: 0.4, panX: 40, panY: 40 },
   version: 0,
 
   openYamlFile(fileName, text, hint) {
@@ -74,11 +134,39 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   setActivePage(name) {
-    if (get().pages[name]) set({ activePage: name });
+    if (get().pages[name]) set({ activePage: name, selection: [] });
   },
 
   setMode(mode) {
     set({ mode });
+  },
+
+  setTool(tool) {
+    set({ tool });
+  },
+
+  setSelection(keys) {
+    set({ selection: keys });
+  },
+
+  toggleSelected(key) {
+    set((s) => ({
+      selection: s.selection.includes(key)
+        ? s.selection.filter((k) => k !== key)
+        : [...s.selection, key],
+    }));
+  },
+
+  clearSelection() {
+    set({ selection: [] });
+  },
+
+  setActiveColor(hex) {
+    set({ activeColor: hex });
+  },
+
+  setViewport(v) {
+    set((s) => ({ viewport: { ...s.viewport, ...v } }));
   },
 
   touch() {
@@ -86,7 +174,76 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   closeAll() {
-    set({ pages: {}, effects: {}, images: {}, activePage: undefined, version: 0 });
+    history = [];
+    historyIndex = 0;
+    pending = null;
+    set({
+      pages: {},
+      effects: {},
+      images: {},
+      activePage: undefined,
+      selection: [],
+      tool: "move",
+      version: 0,
+    });
+  },
+
+  beginEdit(pageName) {
+    const name = pageName ?? get().activePage;
+    if (!name || !get().pages[name]) return;
+    pending = { pageName: name, before: serializeUiDocument(get().pages[name]) };
+  },
+
+  commitEdit() {
+    if (!pending) return;
+    const doc = get().pages[pending.pageName];
+    const after = doc ? serializeUiDocument(doc) : pending.before;
+    if (after !== pending.before) {
+      history = history.slice(0, historyIndex);
+      history.push({ pageName: pending.pageName, before: pending.before, after });
+      if (history.length > UNDO_LIMIT) history = history.slice(history.length - UNDO_LIMIT);
+      historyIndex = history.length;
+      set((s) => ({ version: s.version + 1 }));
+    }
+    pending = null;
+  },
+
+  cancelEdit() {
+    if (!pending) return;
+    const doc = parseUiDocument(pending.before);
+    set((s) => ({
+      pages: { ...s.pages, [pending!.pageName]: doc },
+      version: s.version + 1,
+    }));
+    pending = null;
+  },
+
+  undo() {
+    if (historyIndex <= 0) return;
+    historyIndex--;
+    const entry = history[historyIndex];
+    set((s) => ({
+      pages: { ...s.pages, [entry.pageName]: parseUiDocument(entry.before) },
+      version: s.version + 1,
+    }));
+  },
+
+  redo() {
+    if (historyIndex >= history.length) return;
+    const entry = history[historyIndex];
+    historyIndex++;
+    set((s) => ({
+      pages: { ...s.pages, [entry.pageName]: parseUiDocument(entry.after) },
+      version: s.version + 1,
+    }));
+  },
+
+  canUndo() {
+    return historyIndex > 0;
+  },
+
+  canRedo() {
+    return historyIndex < history.length;
   },
 }));
 
@@ -132,10 +289,10 @@ export async function loadSampleWorkspace(): Promise<void> {
     }),
   ]);
   const state = useEditorStore.getState();
-  if (!state.activePage || !state.pages[state.activePage]) {
+  if (state.pages["profile"]) {
+    state.setActivePage("profile");
+  } else if (!state.activePage || !state.pages[state.activePage]) {
     const first = Object.keys(state.pages)[0];
     if (first) state.setActivePage(first);
-  } else if (state.pages["profile"]) {
-    state.setActivePage("profile");
   }
 }

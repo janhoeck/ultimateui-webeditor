@@ -120,6 +120,25 @@ export function getChild(map: UMap, key: string): UNode | undefined {
   return findEntry(map, key)?.value;
 }
 
+/** Deep-clone a UNode (verbatim sources and styles preserved). */
+export function cloneNode<T extends UNode>(node: T): T {
+  switch (node.t) {
+    case "scalar":
+      return { ...node };
+    case "map":
+      return {
+        ...node,
+        entries: (node as UMap).entries.map((e) => ({
+          ...e,
+          key: { ...e.key },
+          value: cloneNode(e.value),
+        })),
+      };
+    case "seq":
+      return { ...node, items: (node as USeq).items.map(cloneNode) };
+  }
+}
+
 /** Deep-convert a UNode to plain JS data (for rendering / inspection). */
 export function toJS(node: UNode | null | undefined): unknown {
   if (node == null) return null;

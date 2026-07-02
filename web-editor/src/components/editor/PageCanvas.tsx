@@ -12,6 +12,8 @@ export interface PageCanvasProps {
   /** Bump to recompute layout after in-place document mutations. */
   version?: number;
   showHidden?: boolean;
+  /** Enable pointer events on elements (editing mode). */
+  interactive?: boolean;
 }
 
 function CursorOverlay({ x, y }: { x: number; y: number }) {
@@ -39,7 +41,14 @@ function CursorOverlay({ x, y }: { x: number; y: number }) {
  * Pure presentation — pan/zoom lives in CanvasViewport, editing tools overlay
  * on top of this component.
  */
-export function PageCanvas({ page, images, mode, version, showHidden }: PageCanvasProps) {
+export function PageCanvas({
+  page,
+  images,
+  mode,
+  version,
+  showHidden,
+  interactive,
+}: PageCanvasProps) {
   const screen = page.screen();
   const elements = useMemo(
     () => flattenPage(page),
@@ -58,7 +67,13 @@ export function PageCanvas({ page, images, mode, version, showHidden }: PageCanv
       }}
     >
       {elements.map((el) => (
-        <BlockElementView key={el.key} el={el} images={images} showHidden={showHidden} />
+        <BlockElementView
+          key={el.key}
+          el={el}
+          images={images}
+          showHidden={showHidden}
+          interactive={interactive}
+        />
       ))}
       {mode === "gui" && (
         <CursorOverlay x={screen.width / 2 + screen.offsetX} y={screen.height / 2} />

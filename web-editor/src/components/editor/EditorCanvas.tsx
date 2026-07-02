@@ -1,0 +1,565 @@
+"use client";
+
+import {
+  CSSProperties,
+  PointerEvent as ReactPointerEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { BlockType } from "@/lib/model";
+import {
+  RenderElement,
+  SnapRect,
+  applyMatrix,
+  applyMatrixVector,
+  computeSnap,
+  flattenPage,
+  invertMatrix,
+  toCssMatrix,
+} from "@/lib/render";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
+import { useActivePage, useEditorStore } from "@/store/editor";
+import { PageCanvas } from "./PageCanvas";
+
+interface DragState {
+  kind: "move";
+  startClientX: number;
+  startClientY: number;
+  moved: boolean;
+  blocks: {
+    key: string;
+    startX: number;
+    startY: number;
+    /** Inverse of the parent linear transform (screen delta -> local delta). */
+    invParent: ReturnType<typeof invertMatrix>;
+    worldRect: SnapRect;
+  }[];
+}
+
+interface ScaleDrag {
+  kind: "scale";
+  key: string;
+  handle: string; // "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w"
+  startX: number;
+  startY: number;
+  startW: number;
+  startH: number;
+  startClientX: number;
+  startClientY: number;
+  invMatrix: ReturnType<typeof invertMatrix>;
+  moved: boolean;
+}
+
+/** World-space axis-aligned bounding rect of an element (for snapping). */
+function worldRect(el: RenderElement): SnapRect {
+  const corners = [
+    applyMatrix(el.matrix, 0, 0),
+    applyMatrix(el.matrix, el.width, 0),
+    applyMatrix(el.matrix, 0, el.height),
+    applyMatrix(el.matrix, el.width, el.height),
+  ];
+  const xs = corners.map((c) => c.x);
+  const ys = corners.map((c) => c.y);
+  const left = Math.min(...xs);
+  const top = Math.min(...ys);
+  return { left, top, width: Math.max(...xs) - left, height: Math.max(...ys) - top };
+}
+
+const SNAP_THRESHOLD = 8;
+
+const HANDLES: { id: string; x: number; y: number; cursor: string }[] = [
+  { id: "nw", x: 0, y: 0, cursor: "nwse-resize" },
+  { id: "n", x: 0.5, y: 0, cursor: "ns-resize" },
+  { id: "ne", x: 1, y: 0, cursor: "nesw-resize" },
+  { id: "e", x: 1, y: 0.5, cursor: "ew-resize" },
+  { id: "se", x: 1, y: 1, cursor: "nwse-resize" },
+  { id: "s", x: 0.5, y: 1, cursor: "ns-resize" },
+  { id: "sw", x: 0, y: 1, cursor: "nesw-resize" },
+  { id: "w", x: 0, y: 0.5, cursor: "ew-resize" },
+];
+
+export function EditorCanvas() {
+  const page = useActivePage();
+  const store = useEditorStore();
+  const drag = useRef<DragState | ScaleDrag | null>(null);
+  const [guides, setGuides] = useState<{ x: number[]; y: number[] }>({ x: [], y: [] });
+  const [editingText, setEditingText] = useState<string | null>(null);
+  const [contextTarget, setContextTarget] = useState<{
+    x: number;
+    y: number;
+    blockKey?: string;
+  }>({ x: 960, y: 540 });
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  const elements = useMemo(
+    () => (page ? flattenPage(page) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [page?.doc, store.version],
+  );
+  const byKey = useMemo(() => {
+    const m = new Map<string, RenderElement>();
+    for (const el of elements) m.set(el.key, el);
+    return m;
+  }, [elements]);
+
+  const endDragCleanup = useCallback(() => {
+    drag.current = null;
+    setGuides({ x: [], y: [] });
+  }, []);
+
+  // ---- global pointer handlers (drag continues outside the canvas) --------
+  useEffect(() => {
+    if (!page) return;
+    const onMove = (e: PointerEvent) => {
+      const d = drag.current;
+      if (!d) return;
+      const zoom = useEditorStore.getState().viewport.zoom || 1;
+      const dxScreen = (e.clientX - d.startClientX) / zoom;
+      const dyScreen = (e.clientY - d.startClientY) / zoom;
+      if (!d.moved && Math.abs(dxScreen) < 0.5 && Math.abs(dyScreen) < 0.5) return;
+      d.moved = true;
+
+      if (d.kind === "move") {
+        let snapDx = 0;
+        let snapDy = 0;
+        if (e.shiftKey && d.blocks.length > 0) {
+          const primary = d.blocks[0];
+          const movedRect: SnapRect = {
+            left: primary.worldRect.left + dxScreen,
+            top: primary.worldRect.top + dyScreen,
+            width: primary.worldRect.width,
+            height: primary.worldRect.height,
+          };
+          const selectedKeys = new Set(d.blocks.map((b) => b.key));
+          const others = elements
+            .filter((el) => !selectedKeys.has(el.key) && !el.editorHidden)
+            .map(worldRect);
+          const screen = page.screen();
+          const snap = computeSnap(movedRect, others, screen, SNAP_THRESHOLD);
+          snapDx = snap.dx;
+          snapDy = snap.dy;
+          setGuides({
+            x: snap.guidesX,
+            y: snap.guidesY,
+          });
+        } else {
+          setGuides({ x: [], y: [] });
+        }
+        for (const b of d.blocks) {
+          const local = applyMatrixVector(b.invParent, dxScreen + snapDx, dyScreen + snapDy);
+          const block = page.blockByKey(b.key);
+          block?.setX(Math.round(b.startX + local.x));
+          block?.setY(Math.round(b.startY + local.y));
+        }
+        store.touch();
+      } else {
+        // scale
+        const block = page.blockByKey(d.key);
+        if (!block) return;
+        const local = applyMatrixVector(d.invMatrix, dxScreen, dyScreen);
+        let dw = 0;
+        let dh = 0;
+        let dx = 0;
+        let dy = 0;
+        if (d.handle.includes("e")) dw = local.x;
+        if (d.handle.includes("s")) dh = local.y;
+        if (d.handle.includes("w")) {
+          dw = -local.x;
+          dx = local.x;
+        }
+        if (d.handle.includes("n")) {
+          dh = -local.y;
+          dy = local.y;
+        }
+        if (e.shiftKey && d.handle.length === 2) {
+          // proportional: match the dominant axis ratio
+          const ratio = d.startW / Math.max(1, d.startH);
+          if (Math.abs(dw) * 1 >= Math.abs(dh) * ratio) {
+            const newW = Math.max(1, d.startW + dw);
+            const newH = newW / ratio;
+            dh = newH - d.startH;
+            if (d.handle.includes("n")) dy = -dh;
+          } else {
+            const newH = Math.max(1, d.startH + dh);
+            const newW = newH * ratio;
+            dw = newW - d.startW;
+            if (d.handle.includes("w")) dx = -dw;
+          }
+        }
+        const w = Math.max(1, Math.round(d.startW + dw));
+        const h = Math.max(1, Math.round(d.startH + dh));
+        block.setWidth(w);
+        block.setHeight(h);
+        if (dx !== 0 || dy !== 0 || d.handle.includes("w") || d.handle.includes("n")) {
+          block.setX(Math.round(d.startX + (d.handle.includes("w") ? d.startW - w : 0)));
+          block.setY(Math.round(d.startY + (d.handle.includes("n") ? d.startH - h : 0)));
+        }
+        store.touch();
+      }
+    };
+    const onUp = () => {
+      const d = drag.current;
+      if (!d) return;
+      if (d.moved) {
+        store.commitEdit();
+      } else {
+        store.cancelEdit();
+      }
+      endDragCleanup();
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page?.doc, elements, endDragCleanup]);
+
+  // ---- keyboard ------------------------------------------------------------
+  useEffect(() => {
+    if (!page) return;
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
+
+      if (e.key === "Escape") {
+        if (drag.current) {
+          store.cancelEdit();
+          endDragCleanup();
+        } else if (editingText) {
+          setEditingText(null);
+        } else {
+          store.clearSelection();
+        }
+        return;
+      }
+      if (e.ctrlKey || e.metaKey) {
+        const k = e.key.toLowerCase();
+        if (k === "z" && !e.shiftKey) {
+          e.preventDefault();
+          store.undo();
+        } else if (k === "y" || (k === "z" && e.shiftKey)) {
+          e.preventDefault();
+          store.redo();
+        } else if (k === "d") {
+          e.preventDefault();
+          store.beginEdit();
+          for (const key of store.selection) page.duplicateBlockByKey(key);
+          store.commitEdit();
+        }
+        return;
+      }
+      const sel = useEditorStore.getState().selection;
+      if (sel.length === 0) return;
+      if (e.key === "Delete" || e.key === "Backspace") {
+        e.preventDefault();
+        store.beginEdit();
+        // remove deepest-first so indices stay valid
+        for (const key of [...sel].sort().reverse()) page.removeBlockByKey(key);
+        store.commitEdit();
+        store.clearSelection();
+        return;
+      }
+      const step = e.shiftKey ? 10 : 1;
+      const nudge: Record<string, [number, number]> = {
+        ArrowLeft: [-step, 0],
+        ArrowRight: [step, 0],
+        ArrowUp: [0, -step],
+        ArrowDown: [0, step],
+      };
+      const delta = nudge[e.key];
+      if (delta) {
+        e.preventDefault();
+        store.beginEdit();
+        for (const key of sel) {
+          const block = page.blockByKey(key);
+          if (!block || block.locked()) continue;
+          block.setX(block.x() + delta[0]);
+          block.setY(block.y() + delta[1]);
+        }
+        store.commitEdit();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page?.doc, editingText, endDragCleanup, store.selection]);
+
+  const onCanvasPointerDown = useCallback(
+    (e: ReactPointerEvent) => {
+      if (!page || e.button !== 0) return;
+      const blockEl = (e.target as HTMLElement).closest?.(
+        "[data-block-key]",
+      ) as HTMLElement | null;
+      const key = blockEl?.dataset.blockKey;
+      const tool = useEditorStore.getState().tool;
+
+      if (!key) {
+        if (tool === "move") store.clearSelection();
+        return;
+      }
+      const el = byKey.get(key);
+      if (!el || el.locked) return;
+
+      switch (tool) {
+        case "move": {
+          const current = useEditorStore.getState().selection;
+          let next: string[];
+          if (e.shiftKey) {
+            next = current.includes(key) ? current : [...current, key];
+          } else {
+            next = current.includes(key) ? current : [key];
+          }
+          store.setSelection(next);
+          store.beginEdit();
+          drag.current = {
+            kind: "move",
+            startClientX: e.clientX,
+            startClientY: e.clientY,
+            moved: false,
+            blocks: next.flatMap((k) => {
+              const sel = byKey.get(k);
+              const block = page.blockByKey(k);
+              if (!sel || !block || block.locked()) return [];
+              return [
+                {
+                  key: k,
+                  startX: block.x(),
+                  startY: block.y(),
+                  invParent: invertMatrix(sel.parentMatrix),
+                  worldRect: worldRect(sel),
+                },
+              ];
+            }),
+          };
+          break;
+        }
+        case "fill": {
+          store.beginEdit();
+          page.blockByKey(key)?.setColorHex(useEditorStore.getState().activeColor);
+          store.commitEdit();
+          break;
+        }
+        case "picker": {
+          const hex = page.blockByKey(key)?.colorHex();
+          if (hex) store.setActiveColor(hex);
+          break;
+        }
+        case "text": {
+          if (el.type === "text") {
+            store.setSelection([key]);
+            setEditingText(key);
+          }
+          break;
+        }
+        default:
+          store.setSelection([key]);
+      }
+    },
+    [byKey, page, store],
+  );
+
+  if (!page) return null;
+
+  const addBlockAt = (type: BlockType) => {
+    store.beginEdit();
+    const block = page.addBlock(type);
+    block.setX(Math.round(contextTarget.x - Math.abs(block.width()) / 2));
+    block.setY(Math.round(contextTarget.y - Math.abs(block.height()) / 2));
+    store.commitEdit();
+    const index = page.blocks().length - 1;
+    store.setSelection([String(index)]);
+  };
+
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+    <div
+      ref={rootRef}
+      data-testid="editor-canvas"
+      className="relative"
+      style={{ width: page.screen().width, height: page.screen().height }}
+      onPointerDown={onCanvasPointerDown}
+      onContextMenu={(e) => {
+        const rect = rootRef.current?.getBoundingClientRect();
+        const zoom = useEditorStore.getState().viewport.zoom || 1;
+        const blockEl = (e.target as HTMLElement).closest?.("[data-block-key]");
+        setContextTarget({
+          x: rect ? (e.clientX - rect.left) / zoom : 960,
+          y: rect ? (e.clientY - rect.top) / zoom : 540,
+          blockKey: (blockEl as HTMLElement | null)?.dataset.blockKey,
+        });
+      }}
+      onDoubleClick={(e) => {
+        const blockEl = (e.target as HTMLElement).closest?.("[data-block-key]");
+        const key = (blockEl as HTMLElement | null)?.dataset.blockKey;
+        if (key && byKey.get(key)?.type === "text") setEditingText(key);
+      }}
+    >
+      <PageCanvas
+        page={page}
+        images={store.images}
+        mode={store.mode}
+        version={store.version}
+        interactive
+      />
+
+      {/* selection overlays */}
+      {store.selection.map((key) => {
+        const el = byKey.get(key);
+        if (!el) return null;
+        const style: CSSProperties = {
+          position: "absolute",
+          left: 0,
+          top: 0,
+          width: el.width,
+          height: el.height,
+          transform: toCssMatrix(el.matrix),
+          transformOrigin: "0 0",
+          pointerEvents: "none",
+        };
+        const single = store.selection.length === 1 && store.tool !== "text";
+        return (
+          <div key={key} data-testid={`selection-box-${key}`} style={style}>
+            <div className="absolute inset-0 border border-sky-400" />
+            {single &&
+              HANDLES.map((h) => (
+                <div
+                  key={h.id}
+                  data-testid={`scale-handle-${h.id}`}
+                  className="absolute h-2.5 w-2.5 rounded-[2px] border border-sky-300 bg-[#0b0c0e]"
+                  style={{
+                    left: `calc(${h.x * 100}% - 5px)`,
+                    top: `calc(${h.y * 100}% - 5px)`,
+                    cursor: h.cursor,
+                    pointerEvents: "auto",
+                  }}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    if (e.button !== 0) return;
+                    const block = page.blockByKey(key);
+                    if (!block) return;
+                    store.beginEdit();
+                    drag.current = {
+                      kind: "scale",
+                      key,
+                      handle: h.id,
+                      startX: block.x(),
+                      startY: block.y(),
+                      startW: Math.abs(block.width()),
+                      startH: Math.abs(block.height()),
+                      startClientX: e.clientX,
+                      startClientY: e.clientY,
+                      invMatrix: invertMatrix(el.matrix),
+                      moved: false,
+                    };
+                  }}
+                />
+              ))}
+          </div>
+        );
+      })}
+
+      {/* snap guides */}
+      {guides.x.map((x) => (
+        <div
+          key={`gx${x}`}
+          className="pointer-events-none absolute top-0 h-full w-px bg-pink-500/80"
+          style={{ left: x }}
+        />
+      ))}
+      {guides.y.map((y) => (
+        <div
+          key={`gy${y}`}
+          className="pointer-events-none absolute left-0 w-full bg-pink-500/80"
+          style={{ top: y, height: 1 }}
+        />
+      ))}
+
+      {/* inline text editing */}
+      {editingText &&
+        (() => {
+          const el = byKey.get(editingText);
+          const block = page.blockByKey(editingText);
+          if (!el || !block) return null;
+          return (
+            <textarea
+              data-testid="inline-text-editor"
+              autoFocus
+              defaultValue={block.text() ?? ""}
+              className="absolute rounded border border-sky-400 bg-black/85 p-1 font-mono text-sm text-zinc-100 outline-none"
+              style={{
+                transform: toCssMatrix(el.matrix),
+                transformOrigin: "0 0",
+                width: Math.max(220, el.width),
+                minHeight: 60,
+              }}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  (e.target as HTMLTextAreaElement).blur();
+                } else if (e.key === "Escape") {
+                  setEditingText(null);
+                }
+              }}
+              onBlur={(e) => {
+                const value = e.target.value;
+                if (value !== (block.text() ?? "")) {
+                  store.beginEdit();
+                  block.setText(value);
+                  store.commitEdit();
+                }
+                setEditingText(null);
+              }}
+            />
+          );
+        })()}
+    </div>
+      </ContextMenuTrigger>
+      <ContextMenuContent className="w-52">
+        <ContextMenuItem onSelect={() => addBlockAt("block")}>New block</ContextMenuItem>
+        <ContextMenuItem onSelect={() => addBlockAt("rounded")}>
+          New rounded block
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={() => addBlockAt("text")}>New text</ContextMenuItem>
+        <ContextMenuItem onSelect={() => addBlockAt("item")}>New item</ContextMenuItem>
+        {contextTarget.blockKey && (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuItem
+              onSelect={() => {
+                store.beginEdit();
+                page.duplicateBlockByKey(contextTarget.blockKey!);
+                store.commitEdit();
+              }}
+            >
+              Duplicate
+            </ContextMenuItem>
+            <ContextMenuItem
+              variant="destructive"
+              onSelect={() => {
+                store.beginEdit();
+                page.removeBlockByKey(contextTarget.blockKey!);
+                store.commitEdit();
+                store.clearSelection();
+              }}
+            >
+              Delete
+            </ContextMenuItem>
+          </>
+        )}
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}

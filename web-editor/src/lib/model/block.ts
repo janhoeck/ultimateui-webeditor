@@ -8,7 +8,7 @@ import {
   uscalar,
 } from "../uiyaml";
 import { PlaceholderResolver, resolveNumericValue } from "../expr";
-import { getPath, readAliased, setAliased } from "./paths";
+import { getPath, readAliased, removeAliased, setAliased } from "./paths";
 import { normalizeHexColor } from "./color";
 import { readOpacity } from "./opacity";
 
@@ -248,6 +248,19 @@ export class BlockModel {
     const normalized = normalizeHexColor(hex);
     if (!normalized) throw new Error(`Invalid hex color: ${hex}`);
     setAliased(this.node, PATHS.color, "color", normalized, "str");
+    // Rounded corner glyphs embed their own <#hex> prefix, which would
+    // otherwise override the body color (B.6) — the in-game editor keeps
+    // them in sync, so Fill/color edits rewrite the embedded prefixes too.
+    const corners = getPath(this.node, "rounding.unicode");
+    if (isMap(corners)) {
+      for (const entry of corners.entries) {
+        if (entry.value.t !== "scalar") continue;
+        const text = String(entry.value.value ?? "");
+        if (/^<#[0-9a-fA-F]{6}>/.test(text)) {
+          entry.value = uscalar(text.replace(/^<#[0-9a-fA-F]{6}>/, `<#${normalized}>`), "str");
+        }
+      }
+    }
   }
   setText(text: string): void {
     setAliased(this.node, PATHS.text, "text", text, "str");
@@ -263,6 +276,74 @@ export class BlockModel {
   }
   setLocked(v: boolean): void {
     setAliased(this.node, PATHS.locked, "locked", v, "bool");
+  }
+  setFont(font: string): void {
+    setAliased(this.node, PATHS.font, "font", font, "str");
+  }
+  setTextWrap(width: number | undefined): void {
+    if (width === undefined || !Number.isFinite(width) || width <= 0) {
+      removeAliased(this.node, PATHS.textWrap);
+    } else {
+      setAliased(this.node, PATHS.textWrap, "text-wrap", Math.round(width), "int");
+    }
+  }
+  setTextAlign(align: "left" | "center" | "right"): void {
+    setAliased(this.node, PATHS.textAlign, "align", align, "str");
+  }
+  setHudAligned(aligned: HudAlignment | undefined): void {
+    if (aligned === undefined) {
+      removeAliased(this.node, PATHS.hudAligned);
+    } else {
+      setAliased(this.node, PATHS.hudAligned, "aligned", aligned, "str");
+    }
+  }
+  setItemToken(token: string): void {
+    setAliased(this.node, PATHS.item, "item", token, "str");
+  }
+  setImageName(name: string): void {
+    setAliased(this.node, PATHS.image, "image", name, "str");
+  }
+
+  /**
+   * Write a numeric field from user text: plain numbers become float/int
+   * scalars, anything else (expressions, placeholders) is stored verbatim
+   * as a string — exactly what the plugin tolerates.
+   */
+  private setRaw(
+    paths: readonly string[],
+    canonical: string,
+    raw: string | number,
+    numberKind: "float" | "int",
+  ): void {
+    if (typeof raw === "number") {
+      setAliased(this.node, paths, canonical, raw, numberKind);
+      return;
+    }
+    const text = raw.trim();
+    if (/^[-+]?[0-9]+(?:\.[0-9]+)?$/.test(text)) {
+      setAliased(this.node, paths, canonical, parseFloat(text), numberKind);
+    } else {
+      setAliased(this.node, paths, canonical, text, "str");
+    }
+  }
+
+  setXRaw(raw: string | number): void {
+    this.setRaw(PATHS.x, "position.x", raw, "float");
+  }
+  setYRaw(raw: string | number): void {
+    this.setRaw(PATHS.y, "position.y", raw, "float");
+  }
+  setWidthRaw(raw: string | number): void {
+    this.setRaw(PATHS.width, "size.width", raw, "float");
+  }
+  setHeightRaw(raw: string | number): void {
+    this.setRaw(PATHS.height, "size.height", raw, "float");
+  }
+  setLayerRaw(raw: string | number): void {
+    this.setRaw(PATHS.layer, "layer", raw, "float");
+  }
+  setRotationRaw(raw: string | number): void {
+    this.setRaw(PATHS.rotation, "rotation", raw, "float");
   }
 }
 

@@ -1,0 +1,163 @@
+// @vitest-environment jsdom
+import { describe, it, expect, beforeEach } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { EditorCanvas } from "@/components/editor/EditorCanvas";
+import { serializeUiDocument } from "@/lib/uiyaml";
+import { PageModel } from "@/lib/model";
+import { useEditorStore } from "@/store/editor";
+import { readFixture } from "../fixtures";
+
+function setup(fixture = "examples/Profile/pages/profile.yml"): string {
+  useEditorStore.getState().closeAll();
+  const name = useEditorStore.getState().openYamlFile("pages/test.yml", readFixture(fixture));
+  useEditorStore.getState().setActivePage(name);
+  useEditorStore.getState().setViewport({ zoom: 1, panX: 0, panY: 0 });
+  return name;
+}
+
+function renderCanvas() {
+  return render(<EditorCanvas />);
+}
+
+describe("EditorCanvas selection", () => {
+  beforeEach(() => setup());
+
+  it("selects a block on click (move tool)", () => {
+    renderCanvas();
+    fireEvent.pointerDown(screen.getByTestId("el-0"), { button: 0, clientX: 100, clientY: 300 });
+    fireEvent.pointerUp(window);
+    expect(useEditorStore.getState().selection).toEqual(["0"]);
+    expect(screen.getByTestId("selection-box-0")).toBeInTheDocument();
+  });
+
+  it("shift-click adds to the selection", () => {
+    renderCanvas();
+    fireEvent.pointerDown(screen.getByTestId("el-0"), { button: 0 });
+    fireEvent.pointerUp(window);
+    fireEvent.pointerDown(screen.getByTestId("el-2"), { button: 0, shiftKey: true });
+    fireEvent.pointerUp(window);
+    expect(useEditorStore.getState().selection).toEqual(["0", "2"]);
+  });
+
+  it("clears selection when clicking the empty canvas", () => {
+    renderCanvas();
+    fireEvent.pointerDown(screen.getByTestId("el-0"), { button: 0 });
+    fireEvent.pointerUp(window);
+    fireEvent.pointerDown(screen.getByTestId("editor-canvas"), { button: 0 });
+    fireEvent.pointerUp(window);
+    expect(useEditorStore.getState().selection).toEqual([]);
+  });
+});
+
+describe("EditorCanvas move tool", () => {
+  beforeEach(() => setup());
+
+  it("dragging a block writes new position and is undoable", () => {
+    const name = setup();
+    renderCanvas();
+    const el = screen.getByTestId("el-0"); // rounded at x94 y209
+    fireEvent.pointerDown(el, { button: 0, clientX: 200, clientY: 400 });
+    fireEvent.pointerMove(window, { clientX: 260, clientY: 430 });
+    fireEvent.pointerUp(window);
+
+    const store = useEditorStore.getState();
+    const page = new PageModel(store.pages[name]);
+    expect(page.blocks()[0].x()).toBe(154); // 94 + 60
+    expect(page.blocks()[0].y()).toBe(239); // 209 + 30
+    expect(store.canUndo()).toBe(true);
+    store.undo();
+    const restored = new PageModel(useEditorStore.getState().pages[name]);
+    expect(restored.blocks()[0].x()).toBe(94);
+  });
+
+  it("escape during drag cancels the edit", () => {
+    const name = setup();
+    renderCanvas();
+    fireEvent.pointerDown(screen.getByTestId("el-0"), { button: 0, clientX: 0, clientY: 0 });
+    fireEvent.pointerMove(window, { clientX: 500, clientY: 500 });
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    const page = new PageModel(useEditorStore.getState().pages[name]);
+    expect(page.blocks()[0].x()).toBe(94);
+    expect(useEditorStore.getState().canUndo()).toBe(false);
+  });
+});
+
+describe("EditorCanvas fill & picker tools", () => {
+  beforeEach(() => setup());
+
+  it("fill applies the active color to the clicked block (incl. rounded corners)", () => {
+    const name = setup();
+    useEditorStore.getState().setTool("fill");
+    useEditorStore.getState().setActiveColor("ff8800");
+    renderCanvas();
+    fireEvent.pointerDown(screen.getByTestId("el-0"), { button: 0 });
+    fireEvent.pointerUp(window);
+
+    const out = serializeUiDocument(useEditorStore.getState().pages[name]);
+    expect(out).toContain("  color: ff8800");
+    expect(out).toContain("    tl: <#ff8800>");
+    expect(useEditorStore.getState().canUndo()).toBe(true);
+  });
+
+  it("picker copies the clicked block's color into the active color", () => {
+    setup();
+    useEditorStore.getState().setTool("picker");
+    renderCanvas();
+    const blue = screen.getByTestId("el-25"); // 2794ff progress bar
+    fireEvent.pointerDown(blue, { button: 0 });
+    fireEvent.pointerUp(window);
+    expect(useEditorStore.getState().activeColor).toBe("2794ff");
+  });
+});
+
+describe("EditorCanvas keyboard", () => {
+  beforeEach(() => setup());
+
+  it("nudges the selection with arrow keys (shift = 10)", () => {
+    const name = setup();
+    renderCanvas();
+    fireEvent.pointerDown(screen.getByTestId("el-0"), { button: 0 });
+    fireEvent.pointerUp(window);
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    fireEvent.keyDown(window, { key: "ArrowDown", shiftKey: true });
+    const page = new PageModel(useEditorStore.getState().pages[name]);
+    expect(page.blocks()[0].x()).toBe(95);
+    expect(page.blocks()[0].y()).toBe(219);
+  });
+
+  it("deletes the selection with Delete", () => {
+    const name = setup();
+    renderCanvas();
+    fireEvent.pointerDown(screen.getByTestId("el-0"), { button: 0 });
+    fireEvent.pointerUp(window);
+    fireEvent.keyDown(window, { key: "Delete" });
+    const page = new PageModel(useEditorStore.getState().pages[name]);
+    expect(page.blocks().length).toBe(27);
+    expect(useEditorStore.getState().selection).toEqual([]);
+  });
+
+  it("ctrl+z / ctrl+y undo and redo", () => {
+    const name = setup();
+    renderCanvas();
+    fireEvent.pointerDown(screen.getByTestId("el-0"), { button: 0 });
+    fireEvent.pointerUp(window);
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    let page = new PageModel(useEditorStore.getState().pages[name]);
+    expect(page.blocks()[0].x()).toBe(94);
+    fireEvent.keyDown(window, { key: "y", ctrlKey: true });
+    page = new PageModel(useEditorStore.getState().pages[name]);
+    expect(page.blocks()[0].x()).toBe(95);
+  });
+
+  it("ctrl+d duplicates the selected block", () => {
+    const name = setup();
+    renderCanvas();
+    fireEvent.pointerDown(screen.getByTestId("el-0"), { button: 0 });
+    fireEvent.pointerUp(window);
+    fireEvent.keyDown(window, { key: "d", ctrlKey: true });
+    const page = new PageModel(useEditorStore.getState().pages[name]);
+    expect(page.blocks().length).toBe(29);
+  });
+});

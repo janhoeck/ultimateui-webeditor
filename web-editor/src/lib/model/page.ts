@@ -3,6 +3,7 @@ import {
   UMap,
   UNode,
   USeq,
+  cloneNode,
   findEntry,
   getChild,
   isMap,
@@ -101,6 +102,22 @@ export class PageModel {
     return seq.items.filter(isMap).map((m) => new BlockModel(m));
   }
 
+  /**
+   * Look up a block by its render path key: a top-level index optionally
+   * followed by ".children.<i>" segments (e.g. "3", "0.children.1").
+   */
+  blockByKey(key: string): BlockModel | undefined {
+    const segs = key.split(".");
+    let current: BlockModel | undefined = this.blocks()[Number(segs[0])];
+    let i = 1;
+    while (current && i < segs.length) {
+      if (segs[i] !== "children" || segs[i + 1] === undefined) return undefined;
+      current = current.children()[Number(segs[i + 1])];
+      i += 2;
+    }
+    return current;
+  }
+
   /** Highest top-level layer value (used to place new blocks in front). */
   maxLayer(): number {
     return this.blocks().reduce((max, b) => Math.max(max, b.layer()), 0);
@@ -124,6 +141,46 @@ export class PageModel {
     const seq = this.blocksSeq();
     if (!seq || index < 0 || index >= seq.items.length) return undefined;
     return seq.items.splice(index, 1)[0];
+  }
+
+  /** Locate the sequence + index containing the block at a path key. */
+  private locate(key: string): { seq: USeq; index: number } | undefined {
+    const segs = key.split(".");
+    let seq = this.blocksSeq();
+    // Walk "i.children.j.children.k" → descend at every "children" boundary.
+    for (let s = 0; seq && s + 2 < segs.length; s += 2) {
+      if (segs[s + 1] !== "children") return undefined;
+      const parent = seq.items[Number(segs[s])];
+      if (!isMap(parent)) return undefined;
+      const container = getChild(parent, "children");
+      seq = isSeq(container) ? container : undefined;
+    }
+    if (!seq) return undefined;
+    const index = Number(segs[segs.length - 1]);
+    if (!Number.isInteger(index) || index < 0 || index >= seq.items.length)
+      return undefined;
+    return { seq, index };
+  }
+
+  removeBlockByKey(key: string): boolean {
+    const loc = this.locate(key);
+    if (!loc) return false;
+    loc.seq.items.splice(loc.index, 1);
+    return true;
+  }
+
+  /** Duplicate a block: deep clone appended at the end, offset by +10/+10. */
+  duplicateBlockByKey(key: string): BlockModel | undefined {
+    const loc = this.locate(key);
+    if (!loc) return undefined;
+    const source = loc.seq.items[loc.index];
+    if (!isMap(source)) return undefined;
+    const copy = cloneNode(source);
+    loc.seq.items.push(copy);
+    const model = new BlockModel(copy);
+    model.setX(model.x() + 10);
+    model.setY(model.y() + 10);
+    return model;
   }
 
   moveBlock(from: number, to: number): void {

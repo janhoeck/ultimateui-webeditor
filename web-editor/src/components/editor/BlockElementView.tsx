@@ -142,9 +142,16 @@ export interface BlockElementViewProps {
   images: Record<string, string>;
   /** Show runtime-hidden elements (hitboxes, opacity 0) as dashed ghosts. */
   showHidden?: boolean;
+  /** Enable pointer events (editing mode). Locked blocks stay inert. */
+  interactive?: boolean;
 }
 
-export function BlockElementView({ el, images, showHidden = true }: BlockElementViewProps) {
+export function BlockElementView({
+  el,
+  images,
+  showHidden = true,
+  interactive = false,
+}: BlockElementViewProps) {
   if (el.editorHidden) return null;
   if (el.hidden && !showHidden) return null;
 
@@ -157,7 +164,8 @@ export function BlockElementView({ el, images, showHidden = true }: BlockElement
     transform: toCssMatrix(el.matrix),
     transformOrigin: "0 0",
     opacity: el.hidden ? 1 : el.alpha,
-    pointerEvents: "none",
+    pointerEvents: interactive && !el.locked ? "auto" : "none",
+    cursor: interactive && !el.locked ? "pointer" : undefined,
   };
 
   let content: ReactElement | null = null;
