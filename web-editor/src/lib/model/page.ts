@@ -11,7 +11,7 @@ import {
   uscalar,
 } from "../uiyaml";
 import { resolveNumericValue } from "../expr";
-import { getPathValue, setAliased } from "./paths";
+import { getPath, getPathValue, removeAliased, setAliased } from "./paths";
 import { BlockModel, BlockType, createBlockNode } from "./block";
 
 export interface ScreenSettings {
@@ -53,6 +53,65 @@ export class PageModel {
   command(): string | undefined {
     const v = getPathValue(this.root(), "command");
     return v == null ? undefined : String(v);
+  }
+
+  /** String page property; empty string removes the key. */
+  stringProp(path: string): string | undefined {
+    const v = getPathValue(this.root(), path);
+    return v == null ? undefined : String(v);
+  }
+
+  setStringProp(path: string, value: string): void {
+    if (value.trim() === "") {
+      removeAliased(this.root(), [path]);
+      this.pruneEmpty(path);
+    } else {
+      setAliased(this.root(), [path], path, value, "str");
+    }
+  }
+
+  boolProp(path: string, fallback = false): boolean {
+    const v = getPathValue(this.root(), path);
+    return typeof v === "boolean" ? v : fallback;
+  }
+
+  setBoolProp(path: string, value: boolean, fallback = false): void {
+    if (value === fallback) {
+      removeAliased(this.root(), [path]);
+      this.pruneEmpty(path);
+    } else {
+      setAliased(this.root(), [path], path, value, "bool");
+    }
+  }
+
+  numberProp(path: string): number | undefined {
+    const v = getPathValue(this.root(), path);
+    if (v == null || typeof v === "boolean") return undefined;
+    return resolveNumericValue(v);
+  }
+
+  setNumberProp(path: string, value: number | undefined, kind: "int" | "float" = "int"): void {
+    if (value === undefined) {
+      removeAliased(this.root(), [path]);
+      this.pruneEmpty(path);
+    } else {
+      setAliased(this.root(), [path], path, value, kind);
+    }
+  }
+
+  /** Remove now-empty ancestor maps of a dotted path (e.g. animation.open). */
+  private pruneEmpty(path: string): void {
+    const segs = path.split(".");
+    while (segs.length > 1) {
+      segs.pop();
+      const parentPath = segs.join(".");
+      const node = getPath(this.root(), parentPath);
+      if (isMap(node) && node.entries.length === 0) {
+        removeAliased(this.root(), [parentPath]);
+      } else {
+        break;
+      }
+    }
   }
 
   /** screen.* with plugin defaults (ED:214-231; height uses page-size 1080). */

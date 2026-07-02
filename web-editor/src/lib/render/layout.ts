@@ -4,9 +4,11 @@ import {
   BlockType,
   HudAlignment,
   PageModel,
+  expandComponents,
   readAnimation,
   sampleAnimation,
 } from "../model";
+import { getChild, isScalar } from "../uiyaml";
 import { IDENTITY, Mat, multiply, rotationDeg, translation } from "./matrix";
 
 /** Default rotation pivot ratios (GSR:60-61 — ≈ element center). */
@@ -190,14 +192,32 @@ function flattenBlock(
  * a child can render behind its parent, matching the plugin where every
  * element is an independent HUD entity.
  */
+function isComponentRef(block: BlockModel): boolean {
+  const map = block.node;
+  if (getChild(map, "component") ?? getChild(map, "include")) return true;
+  const type = getChild(map, "type");
+  return isScalar(type) && String(type.value ?? "").toLowerCase() === "component";
+}
+
 export function flattenPage(
   page: PageModel,
   resolve?: PlaceholderResolver,
   animTick?: number,
+  components?: Record<string, string>,
 ): RenderElement[] {
   const out: RenderElement[] = [];
   page.blocks().forEach((block, i) => {
-    flattenBlock(block, String(i), IDENTITY, 0, resolve, animTick, out);
+    if (components && isComponentRef(block)) {
+      // Expanded blocks are render-only: the file keeps the compact
+      // `component:` reference, so mark them locked (non-editable).
+      expandComponents([block], components).forEach((expanded, j) => {
+        const start = out.length;
+        flattenBlock(expanded, `${i}:c${j}`, IDENTITY, 0, resolve, animTick, out);
+        for (let k = start; k < out.length; k++) out[k].locked = true;
+      });
+    } else {
+      flattenBlock(block, String(i), IDENTITY, 0, resolve, animTick, out);
+    }
   });
   return out
     .map((el, i) => [el, i] as const)

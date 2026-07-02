@@ -60,6 +60,8 @@ export interface EditorState {
   /** Animation preview playhead in ticks; null = no preview. */
   animTick: number | null;
   animPlaying: boolean;
+  /** Sample values substituted for %placeholders% in the canvas preview. */
+  placeholderValues: Record<string, string>;
   /**
    * Bumped after every in-place document mutation so React re-renders;
    * the documents themselves are mutated (never replaced) to keep the
@@ -82,6 +84,7 @@ export interface EditorState {
   setViewport(v: Partial<ViewportState>): void;
   setAnimTick(tick: number | null): void;
   setAnimPlaying(playing: boolean): void;
+  setPlaceholderValue(name: string, value: string | undefined): void;
   touch(): void;
   closeAll(): void;
 
@@ -131,6 +134,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   viewport: { zoom: 0.4, panX: 40, panY: 40 },
   animTick: null,
   animPlaying: false,
+  placeholderValues: {
+    player: "Steve",
+    player_name: "Steve",
+    server_online: "42",
+  },
   version: 0,
 
   openYamlFile(fileName, text, hint) {
@@ -260,6 +268,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   setAnimPlaying(playing) {
     set({ animPlaying: playing });
+  },
+
+  setPlaceholderValue(name, value) {
+    set((s) => {
+      const next = { ...s.placeholderValues };
+      if (value === undefined || value === "") delete next[name];
+      else next[name] = value;
+      return { placeholderValues: next, version: s.version + 1 };
+    });
   },
 
   touch() {

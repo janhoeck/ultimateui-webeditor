@@ -7,3 +7,4 @@ export * from "./effect";
 export * from "./actions";
 export * from "./rounding";
 export * from "./animation";
+export * from "./components";

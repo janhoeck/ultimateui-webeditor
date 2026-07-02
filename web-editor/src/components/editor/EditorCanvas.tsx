@@ -101,9 +101,17 @@ export function EditorCanvas() {
   const rootRef = useRef<HTMLDivElement>(null);
 
   const elements = useMemo(
-    () => (page ? flattenPage(page, undefined, store.animTick ?? undefined) : []),
+    () =>
+      page
+        ? flattenPage(
+            page,
+            (name) => useEditorStore.getState().placeholderValues[name],
+            store.animTick ?? undefined,
+            store.components,
+          )
+        : [],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [page?.doc, store.version, store.animTick],
+    [page?.doc, store.version, store.animTick, store.components, store.placeholderValues],
   );
   const byKey = useMemo(() => {
     const m = new Map<string, RenderElement>();
@@ -413,6 +421,8 @@ export function EditorCanvas() {
         mode={store.mode}
         version={store.version}
         animTick={store.animTick ?? undefined}
+        components={store.components}
+        placeholderValues={store.placeholderValues}
         interactive
       />
 

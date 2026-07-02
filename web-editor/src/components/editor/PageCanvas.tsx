@@ -16,6 +16,10 @@ export interface PageCanvasProps {
   interactive?: boolean;
   /** Animation preview playhead (ticks). */
   animTick?: number;
+  /** Component templates for expansion (render-only). */
+  components?: Record<string, string>;
+  /** Sample values for %placeholder% substitution in numeric fields. */
+  placeholderValues?: Record<string, string>;
 }
 
 function CursorOverlay({ x, y }: { x: number; y: number }) {
@@ -51,12 +55,20 @@ export function PageCanvas({
   showHidden,
   interactive,
   animTick,
+  components,
+  placeholderValues,
 }: PageCanvasProps) {
   const screen = page.screen();
   const elements = useMemo(
-    () => flattenPage(page, undefined, animTick),
+    () =>
+      flattenPage(
+        page,
+        placeholderValues ? (name) => placeholderValues[name] : undefined,
+        animTick,
+        components,
+      ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [page, version, animTick],
+    [page, version, animTick, components, placeholderValues],
   );
   return (
     <div

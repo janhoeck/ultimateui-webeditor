@@ -21,6 +21,8 @@ import { DesignPanel } from "./DesignPanel";
 import { EditorCanvas } from "./EditorCanvas";
 import { EffectsDialog } from "./EffectsDialog";
 import { LayersPanel } from "./LayersPanel";
+import { PageSettingsDialog } from "./PageSettingsDialog";
+import { PlaceholdersDialog } from "./PlaceholdersDialog";
 import { PropertiesPanel } from "./PropertiesPanel";
 import { TimelinePanel } from "./TimelinePanel";
 import { Toolbar } from "./Toolbar";
@@ -157,6 +159,8 @@ export function EditorShell() {
               Export .zip
             </Button>
             <EffectsDialog />
+            <PageSettingsDialog />
+            <PlaceholdersDialog />
           </>
         )}
         <Separator orientation="vertical" className="h-6" />
