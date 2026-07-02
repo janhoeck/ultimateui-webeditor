@@ -11,5 +11,7 @@ export default defineConfig({
     // UI test files opt into jsdom via a `// @vitest-environment jsdom` docblock.
     environment: "node",
     setupFiles: ["./test/setup.ts"],
+    // Keep Playwright specs (e2e/) out of the vitest run.
+    include: ["test/**/*.test.{ts,tsx}"],
   },
 });
