@@ -46,4 +46,27 @@ describe("Toolbar grid controls", () => {
     expect(useEditorStore.getState().gridEnabled).toBe(true);
     expect(useEditorStore.getState().gridSize).toBe(10);
   });
+
+  it("size dropdown offers exactly the documented steps", () => {
+    render(<Toolbar />);
+    const select = screen.getByTestId("grid-size") as HTMLSelectElement;
+    expect(Array.from(select.options).map((o) => o.value)).toEqual([
+      "5",
+      "10",
+      "20",
+      "40",
+      "60",
+    ]);
+  });
+
+  it("hotkey G is ignored while typing in an editable target", () => {
+    render(
+      <>
+        <input data-testid="txt" />
+        <Toolbar />
+      </>,
+    );
+    fireEvent.keyDown(screen.getByTestId("txt"), { key: "g" });
+    expect(useEditorStore.getState().gridEnabled).toBe(false);
+  });
 });

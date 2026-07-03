@@ -238,8 +238,8 @@ export function EditorCanvas() {
     const onMove = (e: PointerEvent) => {
       const d = drag.current;
       if (!d) return;
-      const zoom = useEditorStore.getState().viewport.zoom || 1;
-      const { gridEnabled, gridSize } = useEditorStore.getState();
+      const { gridEnabled, gridSize, viewport } = useEditorStore.getState();
+      const zoom = viewport.zoom || 1;
       const dxScreen = (e.clientX - d.startClientX) / zoom;
       const dyScreen = (e.clientY - d.startClientY) / zoom;
       if (!d.moved && Math.abs(dxScreen) < 0.5 && Math.abs(dyScreen) < 0.5) return;
@@ -324,6 +324,9 @@ export function EditorCanvas() {
           }
         }
         if (gridEnabled && !e.shiftKey) {
+          // Resize quantizes the YAML box edge (not the visual rect the move
+          // path uses): scale handles resize the box, so its edge is what
+          // lands on the grid.
           if (d.axisAligned) {
             // Snap the dragged edge(s) onto grid lines.
             if (d.handle.includes("e"))
@@ -334,6 +337,13 @@ export function EditorCanvas() {
               dh = snapToGridLine(d.worldTop + d.startH + dh, gridSize) - d.worldTop - d.startH;
             if (d.handle.includes("n"))
               dh = d.worldTop - snapToGridLine(d.worldTop - dh, gridSize);
+            // A sub-half-cell element can snap its dragged edge past the
+            // opposite one — bump a cell outward so the edge stays on the
+            // grid (min one cell, mirroring snapLengthToGrid).
+            if ((d.handle.includes("e") || d.handle.includes("w")) && d.startW + dw < 1)
+              dw += gridSize;
+            if ((d.handle.includes("n") || d.handle.includes("s")) && d.startH + dh < 1)
+              dh += gridSize;
           } else {
             // Rotated/mirrored: grid lines are undefined for a tilted edge —
             // quantize the size to grid multiples instead (spec §1).

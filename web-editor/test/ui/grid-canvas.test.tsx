@@ -105,6 +105,37 @@ blocks:
     expect(blockAt(name).x()).toBe(131);
     expect(blockAt(name).y()).toBe(122);
   });
+
+  it("multi-select: the primary element snaps, followers move by the same delta", () => {
+    const name = setup(`name: grid
+blocks:
+- type: block
+  id: a
+  x: 100.0
+  y: 100.0
+  width: 50.0
+  height: 50.0
+- type: block
+  id: b
+  x: 205.0
+  y: 100.0
+  width: 50.0
+  height: 50.0
+`);
+    useEditorStore.setState({ gridEnabled: true });
+    render(<EditorCanvas />);
+    fireEvent.pointerDown(screen.getByTestId("el-0"), { button: 0 });
+    fireEvent.pointerUp(window);
+    fireEvent.pointerDown(screen.getByTestId("el-1"), { button: 0, shiftKey: true });
+    fireEvent.pointerUp(window);
+    dragBlock(37, 13);
+    // primary lands on the grid (140/120, delta +40/+20); the follower keeps
+    // its off-grid offset and moves by the same delta
+    expect(blockAt(name, 0).x()).toBe(140);
+    expect(blockAt(name, 0).y()).toBe(120);
+    expect(blockAt(name, 1).x()).toBe(245);
+    expect(blockAt(name, 1).y()).toBe(120);
+  });
 });
 
 const ROTATED_PAGE = `name: grid
@@ -183,6 +214,26 @@ describe("EditorCanvas grid resize snapping", () => {
     dragHandle("e", 17, 0);
     // local dx = 17*cos45 ~= 12.02 -> 62.02 -> nearest multiple 60
     expect(blockAt(name).width()).toBe(60);
+  });
+
+  it("grid on: a sub-half-cell element grows to one cell instead of collapsing", () => {
+    const name = setup(`name: grid
+blocks:
+- type: block
+  id: a
+  x: 100.0
+  y: 100.0
+  width: 8.0
+  height: 50.0
+`);
+    useEditorStore.setState({ gridEnabled: true });
+    render(<EditorCanvas />);
+    selectBlock();
+    dragHandle("e", 1, 0);
+    // right edge 108+1 snaps back to 100 (would collapse) -> bump one cell
+    // outward: right edge 120 => width 20, origin untouched
+    expect(blockAt(name).width()).toBe(20);
+    expect(blockAt(name).x()).toBe(100);
   });
 });
 
