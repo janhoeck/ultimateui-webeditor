@@ -5,6 +5,7 @@ import {
   PointerEvent as ReactPointerEvent,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -76,13 +77,25 @@ interface ScaleDrag {
   moved: boolean;
 }
 
-/** World-space axis-aligned bounding rect of an element (for snapping). */
-function worldRect(el: RenderElement): SnapRect {
+/** Element-local rect (pre-transform), same space the box (0,0,w,h) lives in. */
+interface LocalRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * World-space axis-aligned bounding rect of an element (for snapping). `rect`
+ * overrides the element box with a local visual rect (text glyph blocks).
+ */
+function worldRect(el: RenderElement, rect?: LocalRect): SnapRect {
+  const r = rect ?? { x: 0, y: 0, w: el.width, h: el.height };
   const corners = [
-    applyMatrix(el.matrix, 0, 0),
-    applyMatrix(el.matrix, el.width, 0),
-    applyMatrix(el.matrix, 0, el.height),
-    applyMatrix(el.matrix, el.width, el.height),
+    applyMatrix(el.matrix, r.x, r.y),
+    applyMatrix(el.matrix, r.x + r.w, r.y),
+    applyMatrix(el.matrix, r.x, r.y + r.h),
+    applyMatrix(el.matrix, r.x + r.w, r.y + r.h),
   ];
   const xs = corners.map((c) => c.x);
   const ys = corners.map((c) => c.y);
@@ -152,6 +165,50 @@ export function EditorCanvas() {
     return m;
   }, [elements]);
 
+  // WYSIWYG frames for text: a text element's YAML box is a font-size
+  // container — the visual is the glyph block the browser lays out (font
+  // metrics, wrap). Measure it back from the DOM in element-local
+  // coordinates: offset* geometry ignores the zoom/rotation transforms, so
+  // the rect drops into the same transformed overlay the box frame uses. The
+  // ref feeds pointer handlers (drag/snap); the state feeds the overlay.
+  const textRectsRef = useRef<Map<string, LocalRect>>(new Map());
+  const [textRects, setTextRects] = useState<Map<string, LocalRect>>(new Map());
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const next = new Map<string, LocalRect>();
+    for (const el of elements) {
+      // Mirrored text is flipped by a transform offset* can't see — fall
+      // back to the YAML box for it. Ghosts (runtime-hidden) frame their box.
+      if (el.type !== "text" || el.hidden || el.mirrorX || el.mirrorY) continue;
+      const node = root.querySelector(`[data-block-key="${el.key}"] .mc-text`);
+      if (!(node instanceof HTMLElement)) continue;
+      const w = node.offsetWidth;
+      const h = node.offsetHeight;
+      if (w <= 0 || h <= 0) continue;
+      // offsetLeft ignores the translateX(-50%/-100%) centering transforms.
+      const shift = el.textAlign === "center" ? -w / 2 : el.textAlign === "right" ? -w : 0;
+      next.set(el.key, { x: node.offsetLeft + shift, y: node.offsetTop, w, h });
+    }
+    // Only publish real changes: this effect runs on every doc version bump
+    // (including every drag move) and must not double the render work.
+    const prev = textRectsRef.current;
+    let same = prev.size === next.size;
+    if (same) {
+      for (const [k, r] of next) {
+        const p = prev.get(k);
+        if (!p || p.x !== r.x || p.y !== r.y || p.w !== r.w || p.h !== r.h) {
+          same = false;
+          break;
+        }
+      }
+    }
+    if (!same) {
+      textRectsRef.current = next;
+      setTextRects(next);
+    }
+  }, [elements]);
+
   const endDragCleanup = useCallback(() => {
     drag.current = null;
     setGuides({ x: [], y: [] });
@@ -183,7 +240,7 @@ export function EditorCanvas() {
           const selectedKeys = new Set(d.blocks.map((b) => b.key));
           const others = elements
             .filter((el) => !selectedKeys.has(el.key) && !el.editorHidden)
-            .map(worldRect);
+            .map((el) => worldRect(el, textRectsRef.current.get(el.key)));
           const screen = page.screen();
           // Snap threshold is in SCREEN pixels — divide by zoom so snapping
           // feels the same at every zoom level (QA-D5).
@@ -422,7 +479,7 @@ export function EditorCanvas() {
                 touchedX: false,
                 touchedY: false,
                 invParent: invertMatrix(sel.parentMatrix),
-                worldRect: worldRect(sel),
+                worldRect: worldRect(sel, textRectsRef.current.get(k)),
               },
             ];
           });
@@ -518,6 +575,10 @@ export function EditorCanvas() {
       {store.selection.map((key) => {
         const el = byKey.get(key);
         if (!el) return null;
+        // Text frames the measured glyph block, not the YAML font-size box;
+        // the wrapper lives inside the transformed overlay so rotation and
+        // zoom apply exactly as they do to the content.
+        const rect = textRects.get(key) ?? { x: 0, y: 0, w: el.width, h: el.height };
         const style: CSSProperties = {
           position: "absolute",
           left: 0,
@@ -537,54 +598,60 @@ export function EditorCanvas() {
         return (
           <div key={key} data-testid={`selection-box-${key}`} style={style}>
             <div
-              className={`absolute inset-0 border ${
-                el.locked ? "border-amber-400/80 border-dashed" : "border-sky-400"
-              }`}
-            />
-            {single &&
-              HANDLES.map((h) => (
-                <div
-                  key={h.id}
-                  data-testid={`scale-handle-${h.id}`}
-                  className="absolute h-2.5 w-2.5 rounded-[2px] border border-sky-300 bg-[#0b0c0e]"
-                  style={{
-                    left: `calc(${h.x * 100}% - 5px)`,
-                    top: `calc(${h.y * 100}% - 5px)`,
-                    cursor: h.cursor,
-                    pointerEvents: "auto",
-                  }}
-                  onPointerDown={(e) => {
-                    e.stopPropagation();
-                    if (e.button !== 0) return;
-                    const block = page.blockByKey(key);
-                    if (!block) return;
-                    store.beginEdit();
-                    const w0 = block.width();
-                    const h0 = block.height();
-                    drag.current = {
-                      kind: "scale",
-                      key,
-                      handle: h.id,
-                      startX: block.x(),
-                      startY: block.y(),
-                      startW: Math.abs(w0),
-                      startH: Math.abs(h0),
-                      signW: w0 < 0 ? -1 : 1,
-                      signH: h0 < 0 ? -1 : 1,
-                      startXRaw: block.xRaw(),
-                      startYRaw: block.yRaw(),
-                      startWRaw: block.widthRaw(),
-                      startHRaw: block.heightRaw(),
-                      touchedW: false,
-                      touchedH: false,
-                      startClientX: e.clientX,
-                      startClientY: e.clientY,
-                      invMatrix: invertMatrix(el.matrix),
-                      moved: false,
-                    };
-                  }}
-                />
-              ))}
+              data-testid={`selection-frame-${key}`}
+              className="absolute"
+              style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }}
+            >
+              <div
+                className={`absolute inset-0 border ${
+                  el.locked ? "border-amber-400/80 border-dashed" : "border-sky-400"
+                }`}
+              />
+              {single &&
+                HANDLES.map((h) => (
+                  <div
+                    key={h.id}
+                    data-testid={`scale-handle-${h.id}`}
+                    className="absolute h-2.5 w-2.5 rounded-[2px] border border-sky-300 bg-[#0b0c0e]"
+                    style={{
+                      left: `calc(${h.x * 100}% - 5px)`,
+                      top: `calc(${h.y * 100}% - 5px)`,
+                      cursor: h.cursor,
+                      pointerEvents: "auto",
+                    }}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      if (e.button !== 0) return;
+                      const block = page.blockByKey(key);
+                      if (!block) return;
+                      store.beginEdit();
+                      const w0 = block.width();
+                      const h0 = block.height();
+                      drag.current = {
+                        kind: "scale",
+                        key,
+                        handle: h.id,
+                        startX: block.x(),
+                        startY: block.y(),
+                        startW: Math.abs(w0),
+                        startH: Math.abs(h0),
+                        signW: w0 < 0 ? -1 : 1,
+                        signH: h0 < 0 ? -1 : 1,
+                        startXRaw: block.xRaw(),
+                        startYRaw: block.yRaw(),
+                        startWRaw: block.widthRaw(),
+                        startHRaw: block.heightRaw(),
+                        touchedW: false,
+                        touchedH: false,
+                        startClientX: e.clientX,
+                        startClientY: e.clientY,
+                        invMatrix: invertMatrix(el.matrix),
+                        moved: false,
+                      };
+                    }}
+                  />
+                ))}
+            </div>
           </div>
         );
       })}

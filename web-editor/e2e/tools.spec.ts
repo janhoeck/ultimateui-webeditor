@@ -113,13 +113,39 @@ test.describe("color tools", () => {
 test.describe("text editing", () => {
   test("double-click edits text inline", async ({ page }) => {
     await openStatsLevel(page);
-    const text = page.getByTestId("el-0"); // "Exp 90/250"
+    // the YAML box is click-through for text; the glyph block is the target
+    const text = page.getByTestId("el-0").locator(".mc-text"); // "Exp 90/250"
     await text.dblclick();
     const editor = page.getByTestId("inline-text-editor");
     await expect(editor).toBeVisible();
     await editor.fill("<font:default>Exp 5/100");
     await editor.press("Enter");
     await expect(page.getByTestId("el-0")).toContainText("Exp 5/100");
+  });
+});
+
+test.describe("text selection WYSIWYG", () => {
+  test("frames the glyph block and lets clicks pass through the empty YAML box", async ({ page }) => {
+    await openEditor(page);
+    await loadSamples(page);
+    await switchPage(page, "profile_rtp");
+    // Title "Random Teleport": YAML box is a 250×250 font-size container at
+    // (815, 359); the glyphs are one ~29px line centered on the display
+    // entity, overflowing the box left and right.
+    const glyphs = page.locator("[data-block-key='4'] .mc-text");
+    await glyphs.click();
+    await expect(page.getByTestId("selection-box-4")).toBeVisible();
+    const frame = (await page.getByTestId("selection-frame-4").boundingBox())!;
+    const gbox = (await glyphs.boundingBox())!;
+    expect(Math.abs(frame.x - gbox.x)).toBeLessThan(1.5);
+    expect(Math.abs(frame.y - gbox.y)).toBeLessThan(1.5);
+    expect(Math.abs(frame.width - gbox.width)).toBeLessThan(2);
+    expect(Math.abs(frame.height - gbox.height)).toBeLessThan(2);
+    // A click inside the title's YAML box but off the glyphs selects what is
+    // visually there: the nether card image beneath, not the invisible box.
+    await clickElementAt(page, "1", 0.42, 0.32);
+    await expect(page.getByTestId("selection-box-1")).toBeVisible();
+    await expect(page.getByTestId("selection-box-4")).not.toBeVisible();
   });
 });
 

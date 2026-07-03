@@ -1,7 +1,7 @@
 "use client";
 
 import { CSSProperties, ReactElement } from "react";
-import { IMAGE_VISUAL_OFFSET_X, RenderElement, TEXT_VISUAL_HEIGHT_RATIO, toCssMatrix } from "@/lib/render";
+import { RenderElement, TEXT_VISUAL_HEIGHT_RATIO, toCssMatrix } from "@/lib/render";
 import { hexToCss } from "@/lib/model";
 import { parseMcText } from "@/lib/text";
 
@@ -98,7 +98,7 @@ function splitIconRuns(text: string): { text: string; icon: boolean }[] {
  * in-game left edge 790.1 vs 789.5 predicted). CENTER text centers on the
  * entity; RIGHT mirrors LEFT.
  */
-function TextContent({ el }: { el: RenderElement }): ReactElement {
+function TextContent({ el, interactive }: { el: RenderElement; interactive?: boolean }): ReactElement {
   const cell = el.height * TEXT_VISUAL_HEIGHT_RATIO;
   const fontSize = Math.max(2, cell * TEXT_FONT_SIZE_FACTOR);
   const capTopShift = cell / 8 - TEXT_CAP_TOP_EM * fontSize;
@@ -133,6 +133,9 @@ function TextContent({ el }: { el: RenderElement }): ReactElement {
         width: "max-content",
         maxWidth: wrapPx,
         whiteSpace: "pre-wrap",
+        // In editing mode the glyph block is the click target (the container
+        // box lets events pass through — see BlockElementView).
+        ...(interactive ? { pointerEvents: "auto" as const } : null),
       }}
     >
       {spans.map((span, i) => {
@@ -231,33 +234,24 @@ function ItemContent({ el }: { el: RenderElement }): ReactElement {
 }
 
 function ImageContent({ el, images }: { el: RenderElement; images: Record<string, string> }): ReactElement {
+  // The in-game +29 X glyph-tile offset lives in the element matrix
+  // (IMAGE_VISUAL_OFFSET_X in render/layout.ts), so the content just fills
+  // the box and the selection frame sits on the visible art.
   const url = el.imageName ? images[el.imageName] : undefined;
-  // In-game the glyph tiles land +29 X from the file box while the hitbox stays
-  // at the file box (see IMAGE_VISUAL_OFFSET_X in render/layout.ts) — shift the
-  // visual only, not the element box.
-  const inner: CSSProperties = {
-    position: "absolute",
-    left: IMAGE_VISUAL_OFFSET_X,
-    top: 0,
-    width: "100%",
-    height: "100%",
-  };
   if (url) {
     return (
       // eslint-disable-next-line @next/next/no-img-element -- workspace images are object URLs; next/image cannot optimize them
       <img
         src={url}
         alt={el.imageName}
-        style={{ ...inner, imageRendering: "pixelated" }}
+        className="h-full w-full"
+        style={{ imageRendering: "pixelated" }}
         draggable={false}
       />
     );
   }
   return (
-    <div
-      className="flex items-center justify-center border border-dashed border-amber-500/60 bg-amber-500/10"
-      style={inner}
-    >
+    <div className="flex h-full w-full items-center justify-center border border-dashed border-amber-500/60 bg-amber-500/10">
       <span className="truncate px-1 text-[10px] text-amber-300">{el.imageName ?? "image"}</span>
     </div>
   );
@@ -281,6 +275,15 @@ export function BlockElementView({
   if (el.editorHidden) return null;
   if (el.hidden && !showHidden) return null;
 
+  // A text element's YAML box is a font-size container — the glyph block can
+  // be far smaller (or overflow it on every side). In editing mode the box
+  // must not swallow clicks meant for elements beneath it, so the container
+  // passes events through and TextContent's .mc-text is the click target
+  // instead. Ghosts (runtime-hidden) and empty texts keep the box clickable —
+  // there are no glyphs to hit.
+  const glyphsAreTarget =
+    el.type === "text" && !el.hidden && (el.text ?? el.unicode ?? "") !== "";
+
   const outer: CSSProperties = {
     position: "absolute",
     left: 0,
@@ -292,7 +295,7 @@ export function BlockElementView({
     opacity: el.hidden ? 1 : el.alpha,
     // Locked elements stay clickable (so they can be selected and unlocked);
     // the canvas tools refuse to mutate them.
-    pointerEvents: interactive ? "auto" : "none",
+    pointerEvents: interactive && !glyphsAreTarget ? "auto" : "none",
     cursor: interactive ? (el.locked ? "default" : "pointer") : undefined,
   };
 
@@ -302,7 +305,7 @@ export function BlockElementView({
     // Runtime-invisible (hitbox / opacity 0): editor ghost outline.
     ghost = true;
   } else if (el.type === "text") {
-    content = <TextContent el={el} />;
+    content = <TextContent el={el} interactive={interactive && glyphsAreTarget} />;
   } else if (el.type === "image") {
     content = <ImageContent el={el} images={images} />;
   } else if (el.itemToken !== undefined) {

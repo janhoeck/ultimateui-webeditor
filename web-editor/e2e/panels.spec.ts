@@ -168,7 +168,9 @@ test.describe("align panel", () => {
     await page.getByTestId("tool-align").click();
     await expect(page.getByTestId("align-panel")).toBeVisible();
     await page.getByTestId("align-h-left").click();
-    expect(await propValue(page, "X")).toBe("0.0");
+    // el-27 is an image: its visible art renders +29 X of the file coordinate
+    // (IMAGE_VISUAL_OFFSET_X), so aligning the art to the left edge writes -29.
+    expect(await propValue(page, "X")).toBe("-29.0");
     await page.getByTestId("align-v-bottom").click();
     expect(await propValue(page, "Y")).toBe("1057.0"); // 1080 - 23
   });

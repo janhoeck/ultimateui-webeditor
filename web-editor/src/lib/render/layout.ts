@@ -44,10 +44,14 @@ export const YAML_TO_CSS_ROTATION_SIGN = 1;
  * file box and align with the `align: center` labels at label-box centers
  * (192.8/323.8/456.9 vs 192.8/324.5/456.9 virtual).
  *
- * Interaction stays at the file box: the plugin subtracts (29, 248) again for both
- * the hover hitbox (GSR:1309-1310) and the editor outline (overlay:1318-1319). So
- * the web editor keeps the element matrix (selection/drag/save) at file coords and
- * applies this offset to the drawn image content only (BlockElementView).
+ * The web editor is WYSIWYG about it: the element matrix carries the +29, so the
+ * drawn art, selection frame, click target and snap rects all coincide. Raw x/y
+ * (properties panel, save) stay at the file coordinate — the matrix is derived
+ * from them and never written back. Note the in-game *hover hitbox* actually
+ * remains at the file box (the plugin subtracts (29, 248) again, GSR:1309-1310,
+ * as does its editor outline, overlay:1318-1319); that quirk is deliberately not
+ * mirrored here — handles on the art beat hitbox fidelity (user decision
+ * 2026-07-03).
  *
  * (The exact net is 29 + (64*image_scale_x*0.4528125 - 29)*s with s the tile
  * render scale; for image_scale_x = 1 — the only case in the sample corpus — the
@@ -153,6 +157,10 @@ function flattenBlock(
       multiply(translation(pivotX, pivotY), multiply(rotationDeg(cssDeg), translation(-pivotX, -pivotY))),
     );
   }
+  // Children keep the un-shifted frame: the +29 belongs to the image root's
+  // own glyph tiles, not to the coordinate space its children live in.
+  const childMatrix = m;
+  if (type === "image") m = multiply(m, translation(IMAGE_VISUAL_OFFSET_X, 0));
 
   // The plugin resolves item tokens only for plain block/item types (QA-C7).
   const itemToken =
@@ -212,7 +220,7 @@ function flattenBlock(
         flattenBlock(
           expanded,
           `${childKey}:c${j}`,
-          m,
+          childMatrix,
           parentRotation + rotation,
           resolve,
           animTick,
@@ -223,7 +231,7 @@ function flattenBlock(
       });
       return;
     }
-    flattenBlock(child, childKey, m, parentRotation + rotation, resolve, animTick, out, components);
+    flattenBlock(child, childKey, childMatrix, parentRotation + rotation, resolve, animTick, out, components);
   });
 }
 

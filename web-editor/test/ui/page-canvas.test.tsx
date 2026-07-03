@@ -95,23 +95,45 @@ describe("PageCanvas", () => {
     expect(headImg!.style.top).toBe("");
   });
 
-  it("shifts image visuals +29px right inside their box (in-game glyph tile offset)", () => {
+  it("shifts the whole image box +29px right (in-game glyph tile offset, WYSIWYG)", () => {
     // In-game, compact `type: image` visuals render at fileX+29: the loader
     // shifts the group root +29 X and the leftmost glyph tile anchors at
     // 64*0.4528125-29 ≈ 0 local, so tiles land at fileX+28.98. Measured on the
     // in-game profile.yml screenshot: icon centers sit +28.3..29.4 right of
     // their file box (aligning with the label text at label-box centers).
-    // The box itself (selection/hitbox) stays at the file coordinate, matching
-    // the plugin's -29/-248 hitbox/outline corrections.
+    // The offset lives in the element matrix so the selection frame, click
+    // target and snapping all sit on the visible art; raw x/y (save) stay at
+    // the file coordinate.
     const page = loadPage("examples/Profile/pages/profile.yml");
     render(
       <PageCanvas page={page} images={{ crafting: "/img/crafting.png" }} mode="gui" />,
     );
     const box = screen.getByTestId("el-1"); // img_crafting, x=121 y=546
-    expect(box.style.transform).toBe("matrix(1, 0, 0, 1, 121, 546)");
+    expect(box.style.transform).toBe("matrix(1, 0, 0, 1, 150, 546)");
     const img = box.querySelector("img") as HTMLImageElement | null;
     expect(img).not.toBeNull();
-    expect(img!.style.left).toBe("29px");
+    expect(img!.style.left).toBe(""); // content fills the box — no inner offset
+  });
+
+  it("routes interactive clicks to text glyphs, not the invisible YAML box", () => {
+    // A text element's YAML box is a font-size container (glyphs are only
+    // 0.11667×h tall and can overflow it on every side), so in editing mode
+    // the box must not swallow clicks meant for elements beneath it: the
+    // container lets events pass through and the laid-out glyph block
+    // (.mc-text) is the click target instead.
+    const page = loadPage("examples/Profile/pages/profile_rtp.yml");
+    const { rerender } = render(<PageCanvas page={page} images={{}} mode="gui" interactive />);
+    const title = screen.getByTestId("el-4"); // "Random Teleport", 250×250 box
+    expect(title.style.pointerEvents).toBe("none");
+    const line = title.querySelector("div.mc-text") as HTMLElement;
+    expect(line.style.pointerEvents).toBe("auto");
+    // non-text elements keep the whole box clickable
+    const img = screen.getByTestId("el-0");
+    expect(img.style.pointerEvents).toBe("auto");
+    // outside editing mode everything stays inert
+    rerender(<PageCanvas page={page} images={{}} mode="gui" />);
+    expect(title.style.pointerEvents).toBe("none");
+    expect(line.style.pointerEvents).not.toBe("auto");
   });
 
   it("sizes the player head at 55% of its box (in-game measured ratio)", () => {

@@ -1,7 +1,13 @@
 import { describe, it, expect } from "vitest";
 import { parseUiDocument } from "@/lib/uiyaml";
 import { PageModel } from "@/lib/model";
-import { flattenPage, applyMatrix, DEFAULT_PIVOT_X_RATIO, DEFAULT_PIVOT_Y_RATIO } from "@/lib/render";
+import {
+  flattenPage,
+  applyMatrix,
+  DEFAULT_PIVOT_X_RATIO,
+  DEFAULT_PIVOT_Y_RATIO,
+  IMAGE_VISUAL_OFFSET_X,
+} from "@/lib/render";
 import { readFixture } from "../fixtures";
 
 function load(fixture: string): PageModel {
@@ -165,17 +171,17 @@ describe("QA-C2: component references inside children", () => {
   });
 });
 
-describe("compact type: image boxes stay at file coordinates (visual offset is content-only)", () => {
-  // The plugin shifts the image group root +29 X / +248 Y on load but subtracts
-  // (29, 248) again for the hover hitbox (GSR:1309) and editor outline
-  // (overlay:1318), so interaction lives at the file box. The +29 X *does* show
-  // through on the visible glyph tiles (net ≈ fileX+28.98, verified against the
-  // in-game profile.yml screenshot); the web editor applies that as a
-  // content-only offset inside BlockElementView (IMAGE_VISUAL_OFFSET_X), so the
-  // element MATRIX — selection, drag, save — must remain at the raw file
-  // coordinate. Adding the offset to the matrix (the original QA-C1 attempt,
-  // which also wrongly applied +248 Y) detached every icon from its label.
-  it("keeps compact type: image roots' matrix at their file coordinate", () => {
+describe("compact type: image boxes sit on the visible art (fileX + 29, WYSIWYG)", () => {
+  // In-game, compact `type: image` visuals render at fileX+29 (the loader's
+  // +29 X root shift shows through on the glyph tiles; +248 Y is cancelled —
+  // verified against the in-game profile.yml screenshot). The editor is
+  // WYSIWYG: the element MATRIX — selection frame, click target, snapping —
+  // carries the same +29 so the frame sits on the art. Raw x/y (properties
+  // panel, save) stay at the file coordinate: the matrix is derived from them
+  // and never written back. (The in-game hover hitbox actually stays at the
+  // file box — plugin quirk, GSR:1309 — deliberately not mirrored here;
+  // user decision 2026-07-03.)
+  it("shifts compact type: image roots' matrix +29 X from their file coordinate", () => {
     const page = new PageModel(
       parseUiDocument(
         [
@@ -192,11 +198,11 @@ describe("compact type: image boxes stay at file coordinates (visual offset is c
     );
     const els = flattenPage(page);
     const p = applyMatrix(els[0].matrix, 0, 0);
-    expect(p.x).toBe(100);
+    expect(p.x).toBe(100 + IMAGE_VISUAL_OFFSET_X);
     expect(p.y).toBe(200);
   });
 
-  it("renders an image icon at the same coordinate as a non-image block with equal x/y", () => {
+  it("renders an image icon +29 X of a non-image block with equal x/y", () => {
     const page = new PageModel(
       parseUiDocument(
         [
@@ -215,7 +221,8 @@ describe("compact type: image boxes stay at file coordinates (visual offset is c
     const els = flattenPage(page);
     const img = applyMatrix(els[0].matrix, 0, 0);
     const block = applyMatrix(els[1].matrix, 0, 0);
-    expect(img).toEqual(block);
+    expect(img.x).toBe(block.x + IMAGE_VISUAL_OFFSET_X);
+    expect(img.y).toBe(block.y);
   });
 
   it("does not shift non-image blocks", () => {
@@ -226,5 +233,29 @@ describe("compact type: image boxes stay at file coordinates (visual offset is c
     const p = applyMatrix(els[0].matrix, 0, 0);
     expect(p.x).toBe(100);
     expect(p.y).toBe(200);
+  });
+
+  it("does not propagate the image offset to children (offset is the root's own)", () => {
+    const page = new PageModel(
+      parseUiDocument(
+        [
+          "blocks:",
+          "- type: image",
+          "  x: 100.0",
+          "  y: 200.0",
+          "  image: banner",
+          "  children:",
+          "  - type: block",
+          "    x: 10.0",
+          "    y: 20.0",
+          "",
+        ].join("\n"),
+      ),
+    );
+    const els = flattenPage(page);
+    const child = els.find((e) => e.key === "0.children.0")!;
+    const p = applyMatrix(child.matrix, 0, 0);
+    expect(p.x).toBe(110);
+    expect(p.y).toBe(220);
   });
 });

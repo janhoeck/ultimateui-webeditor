@@ -8,6 +8,7 @@ import {
   AlignStartHorizontal,
   AlignStartVertical,
 } from "lucide-react";
+import { IMAGE_VISUAL_OFFSET_X } from "@/lib/render";
 import { useActivePage, useEditorStore } from "@/store/editor";
 
 type AlignOp = "h-left" | "h-center" | "h-right" | "v-top" | "v-center" | "v-bottom";
@@ -45,15 +46,18 @@ export function AlignPanel() {
       }
       const w = Math.abs(block.width());
       const h = Math.abs(block.height());
+      // Compact image visuals render +29 X of their file coordinate
+      // (IMAGE_VISUAL_OFFSET_X): align the visible art, not the file box.
+      const dx = block.type() === "image" ? IMAGE_VISUAL_OFFSET_X : 0;
       switch (op) {
         case "h-left":
-          block.setX(0);
+          block.setX(-dx);
           break;
         case "h-center":
-          block.setX(Math.round((screen.width - w) / 2));
+          block.setX(Math.round((screen.width - w) / 2 - dx));
           break;
         case "h-right":
-          block.setX(Math.round(screen.width - w));
+          block.setX(Math.round(screen.width - w - dx));
           break;
         case "v-top":
           block.setY(0);
