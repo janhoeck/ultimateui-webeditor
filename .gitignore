@@ -1,0 +1,5 @@
+# Proprietäre Plugin-jar – nicht ins Repo
+/UltimateUI Beta v1.2.3.jar
+
+# Referenzmaterial (Docs, Fixtures, jar-Extract) – lokal behalten, nicht tracken
+/reference/
