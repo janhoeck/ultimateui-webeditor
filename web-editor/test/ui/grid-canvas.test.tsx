@@ -185,3 +185,28 @@ describe("EditorCanvas grid resize snapping", () => {
     expect(blockAt(name).width()).toBe(60);
   });
 });
+
+describe("EditorCanvas grid overlay", () => {
+  it("hidden while the grid is off", () => {
+    setup();
+    render(<EditorCanvas />);
+    expect(screen.queryByTestId("grid-overlay")).toBeNull();
+  });
+
+  it("visible when the grid is on, sized to the grid cells", () => {
+    setup();
+    useEditorStore.setState({ gridEnabled: true, gridSize: 40 });
+    render(<EditorCanvas />);
+    const overlay = screen.getByTestId("grid-overlay");
+    expect(overlay.style.backgroundSize).toBe("40px 40px");
+    expect(overlay.style.pointerEvents).toBe("none");
+  });
+
+  it("hidden when cells fall below ~4 screen px (zoomed far out)", () => {
+    setup();
+    useEditorStore.setState({ gridEnabled: true, gridSize: 20 });
+    useEditorStore.getState().setViewport({ zoom: 0.1 }); // 20 * 0.1 = 2px
+    render(<EditorCanvas />);
+    expect(screen.queryByTestId("grid-overlay")).toBeNull();
+  });
+});

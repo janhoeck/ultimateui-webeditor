@@ -626,6 +626,22 @@ export function EditorCanvas() {
         interactive
       />
 
+      {/* grid overlay — drawing only; hidden when cells get too small on
+          screen (moiré). Snapping itself stays active regardless. */}
+      {store.gridEnabled && store.gridSize * store.viewport.zoom >= 4 && (
+        <div
+          data-testid="grid-overlay"
+          className="absolute inset-0"
+          style={{
+            pointerEvents: "none",
+            backgroundImage:
+              "linear-gradient(to right, rgba(148,163,184,0.18) 1px, transparent 1px)," +
+              " linear-gradient(to bottom, rgba(148,163,184,0.18) 1px, transparent 1px)",
+            backgroundSize: `${store.gridSize}px ${store.gridSize}px`,
+          }}
+        />
+      )}
+
       {/* selection overlays */}
       {store.selection.map((key) => {
         const el = byKey.get(key);
