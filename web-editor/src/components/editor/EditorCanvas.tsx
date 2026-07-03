@@ -21,6 +21,7 @@ import {
   flattenPage,
   invertMatrix,
   itemContentRect,
+  snapMoveToGrid,
   toCssMatrix,
 } from "@/lib/render";
 import {
@@ -240,6 +241,7 @@ export function EditorCanvas() {
       if (d.kind === "move") {
         let snapDx = 0;
         let snapDy = 0;
+        const { gridEnabled, gridSize } = useEditorStore.getState();
         if (e.shiftKey && d.blocks.length > 0) {
           const primary = d.blocks[0];
           const movedRect: SnapRect = {
@@ -262,6 +264,22 @@ export function EditorCanvas() {
             x: snap.guidesX,
             y: snap.guidesY,
           });
+        } else if (gridEnabled && d.blocks.length > 0) {
+          // Hard grid quantization: the primary element's visual top-left
+          // always lands on a grid point (both axes — off-grid elements get
+          // pulled flush on their first move); the rest of the selection
+          // follows by the same delta. Shift-drag above bypasses the grid.
+          const primary = d.blocks[0];
+          const g = snapMoveToGrid(
+            {
+              left: primary.worldRect.left + dxScreen,
+              top: primary.worldRect.top + dyScreen,
+            },
+            gridSize,
+          );
+          snapDx = g.dx;
+          snapDy = g.dy;
+          setGuides({ x: [], y: [] });
         } else {
           setGuides({ x: [], y: [] });
         }
