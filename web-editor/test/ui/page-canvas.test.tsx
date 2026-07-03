@@ -136,6 +136,18 @@ describe("PageCanvas", () => {
     expect(line.style.pointerEvents).not.toBe("auto");
   });
 
+  it("routes interactive clicks to the rendered item, not its oversized box", () => {
+    // An ItemDisplay's box is ~2x its rendered item (55%, bottom-anchored):
+    // in editing mode the empty part of the box must not swallow clicks —
+    // the rendered head/placeholder is the click target.
+    const page = loadPage("examples/Profile/pages/profile.yml");
+    render(<PageCanvas page={page} images={{}} mode="gui" interactive />);
+    const item = screen.getByTestId("el-21"); // PLAYER_HEAD:%player% avatar
+    expect(item.style.pointerEvents).toBe("none");
+    const head = item.querySelector("img") as HTMLElement;
+    expect(head.style.pointerEvents).toBe("auto");
+  });
+
   it("sizes the player head at 55% of its box (in-game measured ratio)", () => {
     // Measured on the in-game stats_player reference: a PLAYER_HEAD in a
     // 105.4px box renders 57.7px wide (0.547), centered, chin at box bottom.

@@ -147,6 +147,22 @@ test.describe("text selection WYSIWYG", () => {
     await expect(page.getByTestId("selection-box-1")).toBeVisible();
     await expect(page.getByTestId("selection-box-4")).not.toBeVisible();
   });
+
+  test("frames the rendered item, not its oversized box (profile avatar)", async ({ page }) => {
+    await openEditor(page);
+    await loadSamples(page);
+    // The PLAYER_HEAD avatar renders at 55% of its 201×201 box, H-centered
+    // and bottom-anchored; the frame must wrap the head, not the box.
+    const head = page.locator("[data-block-key='21'] img");
+    await head.click();
+    await expect(page.getByTestId("selection-box-21")).toBeVisible();
+    const frame = (await page.getByTestId("selection-frame-21").boundingBox())!;
+    const hbox = (await head.boundingBox())!;
+    expect(Math.abs(frame.x - hbox.x)).toBeLessThan(1.5);
+    expect(Math.abs(frame.y - hbox.y)).toBeLessThan(1.5);
+    expect(Math.abs(frame.width - hbox.width)).toBeLessThan(2);
+    expect(Math.abs(frame.height - hbox.height)).toBeLessThan(2);
+  });
 });
 
 test.describe("context menu", () => {

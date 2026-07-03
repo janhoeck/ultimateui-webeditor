@@ -20,6 +20,7 @@ import {
   computeSnap,
   flattenPage,
   invertMatrix,
+  itemContentRect,
   toCssMatrix,
 } from "@/lib/render";
 import {
@@ -86,8 +87,18 @@ interface LocalRect {
 }
 
 /**
+ * Local visual rect of an ItemDisplay's rendered content (55% of the box,
+ * bottom-anchored), or undefined for everything else. Text glyph rects are
+ * DOM-measured instead (textRects) — this covers the analytic case.
+ */
+function itemRectOf(el: RenderElement): LocalRect | undefined {
+  return el.itemToken !== undefined ? itemContentRect(el) : undefined;
+}
+
+/**
  * World-space axis-aligned bounding rect of an element (for snapping). `rect`
- * overrides the element box with a local visual rect (text glyph blocks).
+ * overrides the element box with a local visual rect (text glyph blocks,
+ * item content).
  */
 function worldRect(el: RenderElement, rect?: LocalRect): SnapRect {
   const r = rect ?? { x: 0, y: 0, w: el.width, h: el.height };
@@ -240,7 +251,7 @@ export function EditorCanvas() {
           const selectedKeys = new Set(d.blocks.map((b) => b.key));
           const others = elements
             .filter((el) => !selectedKeys.has(el.key) && !el.editorHidden)
-            .map((el) => worldRect(el, textRectsRef.current.get(el.key)));
+            .map((el) => worldRect(el, textRectsRef.current.get(el.key) ?? itemRectOf(el)));
           const screen = page.screen();
           // Snap threshold is in SCREEN pixels — divide by zoom so snapping
           // feels the same at every zoom level (QA-D5).
@@ -479,7 +490,7 @@ export function EditorCanvas() {
                 touchedX: false,
                 touchedY: false,
                 invParent: invertMatrix(sel.parentMatrix),
-                worldRect: worldRect(sel, textRectsRef.current.get(k)),
+                worldRect: worldRect(sel, textRectsRef.current.get(k) ?? itemRectOf(sel)),
               },
             ];
           });
@@ -575,10 +586,11 @@ export function EditorCanvas() {
       {store.selection.map((key) => {
         const el = byKey.get(key);
         if (!el) return null;
-        // Text frames the measured glyph block, not the YAML font-size box;
-        // the wrapper lives inside the transformed overlay so rotation and
-        // zoom apply exactly as they do to the content.
-        const rect = textRects.get(key) ?? { x: 0, y: 0, w: el.width, h: el.height };
+        // Text frames the measured glyph block and items their rendered 55%
+        // content, not the YAML box; the wrapper lives inside the transformed
+        // overlay so rotation and zoom apply exactly as they do to the content.
+        const rect =
+          textRects.get(key) ?? itemRectOf(el) ?? { x: 0, y: 0, w: el.width, h: el.height };
         const style: CSSProperties = {
           position: "absolute",
           left: 0,

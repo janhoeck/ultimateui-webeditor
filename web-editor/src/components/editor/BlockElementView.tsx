@@ -1,7 +1,7 @@
 "use client";
 
 import { CSSProperties, ReactElement } from "react";
-import { RenderElement, TEXT_VISUAL_HEIGHT_RATIO, toCssMatrix } from "@/lib/render";
+import { ITEM_CONTENT_RATIO, RenderElement, TEXT_VISUAL_HEIGHT_RATIO, toCssMatrix } from "@/lib/render";
 import { hexToCss } from "@/lib/model";
 import { parseMcText } from "@/lib/text";
 
@@ -195,10 +195,10 @@ function TextContent({ el, interactive }: { el: RenderElement; interactive?: boo
  * cannot show that, so the square 0.55 face extent is the faithful fit.
  * Ground truth is PLAYER_HEAD (a block item, whose skull model is a half-size
  * cube); other items may render differently in-game and are unverified.
+ * (ITEM_CONTENT_RATIO lives in render/layout.ts — the selection frame and
+ * snapping use the same geometry via itemContentRect.)
  */
-const ITEM_CONTENT_RATIO = 0.55;
-
-function ItemContent({ el }: { el: RenderElement }): ReactElement {
+function ItemContent({ el, interactive }: { el: RenderElement; interactive?: boolean }): ReactElement {
   const head = el.itemToken ? playerHeadUrl(el.itemToken) : undefined;
   const inner: CSSProperties = {
     position: "absolute",
@@ -206,6 +206,9 @@ function ItemContent({ el }: { el: RenderElement }): ReactElement {
     bottom: 0,
     width: `${ITEM_CONTENT_RATIO * 100}%`,
     height: `${ITEM_CONTENT_RATIO * 100}%`,
+    // In editing mode the rendered item is the click target (the container
+    // box lets events pass through — see BlockElementView).
+    ...(interactive ? { pointerEvents: "auto" as const } : null),
   };
   if (head) {
     return (
@@ -275,14 +278,16 @@ export function BlockElementView({
   if (el.editorHidden) return null;
   if (el.hidden && !showHidden) return null;
 
-  // A text element's YAML box is a font-size container — the glyph block can
-  // be far smaller (or overflow it on every side). In editing mode the box
-  // must not swallow clicks meant for elements beneath it, so the container
-  // passes events through and TextContent's .mc-text is the click target
-  // instead. Ghosts (runtime-hidden) and empty texts keep the box clickable —
-  // there are no glyphs to hit.
+  // A text element's YAML box is a font-size container (glyphs can be far
+  // smaller or overflow it on every side) and an ItemDisplay's box is ~2x its
+  // rendered item (55%, bottom-anchored). In editing mode those boxes must
+  // not swallow clicks meant for elements beneath them, so the container
+  // passes events through and the visible content (TextContent's .mc-text /
+  // ItemContent's inner) is the click target instead. Ghosts (runtime-hidden)
+  // and empty texts keep the box clickable — there is no content to hit.
   const glyphsAreTarget =
     el.type === "text" && !el.hidden && (el.text ?? el.unicode ?? "") !== "";
+  const itemIsTarget = el.type !== "text" && el.itemToken !== undefined && !el.hidden;
 
   const outer: CSSProperties = {
     position: "absolute",
@@ -295,7 +300,7 @@ export function BlockElementView({
     opacity: el.hidden ? 1 : el.alpha,
     // Locked elements stay clickable (so they can be selected and unlocked);
     // the canvas tools refuse to mutate them.
-    pointerEvents: interactive && !glyphsAreTarget ? "auto" : "none",
+    pointerEvents: interactive && !glyphsAreTarget && !itemIsTarget ? "auto" : "none",
     cursor: interactive ? (el.locked ? "default" : "pointer") : undefined,
   };
 
@@ -309,7 +314,7 @@ export function BlockElementView({
   } else if (el.type === "image") {
     content = <ImageContent el={el} images={images} />;
   } else if (el.itemToken !== undefined) {
-    content = <ItemContent el={el} />;
+    content = <ItemContent el={el} interactive={interactive && itemIsTarget} />;
   } else {
     const radius = el.rounded ? roundedRadius(el) : 0;
     content = (

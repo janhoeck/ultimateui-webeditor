@@ -4,6 +4,7 @@ import { PageModel } from "@/lib/model";
 import {
   flattenPage,
   applyMatrix,
+  itemContentRect,
   DEFAULT_PIVOT_X_RATIO,
   DEFAULT_PIVOT_Y_RATIO,
   IMAGE_VISUAL_OFFSET_X,
@@ -120,6 +121,18 @@ describe("flattenPage", () => {
     // child inherits the parent's animated transform
     const child = flattenPage(page, undefined, 45).find((e) => e.key === "0.children.0")!;
     expect(child).toBeDefined();
+  });
+});
+
+describe("itemContentRect", () => {
+  it("frames the rendered item: 55% of the box, H-centered, bottom-anchored", () => {
+    // In-game measured (stats_player PLAYER_HEAD): 0.547 of the box wide,
+    // horizontally centered, chin exactly at the box bottom.
+    const r = itemContentRect({ width: 200, height: 100 });
+    expect(r.w).toBeCloseTo(110);
+    expect(r.h).toBeCloseTo(55);
+    expect(r.x).toBeCloseTo(45);
+    expect(r.y).toBeCloseTo(45);
   });
 });
 

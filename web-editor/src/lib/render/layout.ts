@@ -59,6 +59,33 @@ export const YAML_TO_CSS_ROTATION_SIGN = 1;
  */
 export const IMAGE_VISUAL_OFFSET_X = 29;
 
+/**
+ * Minecraft ItemDisplay renders items noticeably smaller than their virtual
+ * box, horizontally centered but **bottom-anchored** (the plugin shifts item
+ * displays up by 0.56×height before the box builder, GSR `var89 -= var54 *
+ * 0.56`; the measured on-screen result on the in-game stats_player reference
+ * is a 0.547-of-box head, centered, chin exactly at the box bottom — see
+ * BlockElementView.ItemContent). Ground truth is PLAYER_HEAD; other items are
+ * unverified.
+ */
+export const ITEM_CONTENT_RATIO = 0.55;
+
+/**
+ * Element-local rect of an ItemDisplay's visible content: ITEM_CONTENT_RATIO
+ * of the box, horizontally centered, bottom-anchored. Used by the renderer
+ * and by the editor's WYSIWYG selection frame / snapping.
+ */
+export function itemContentRect(el: { width: number; height: number }): {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+} {
+  const w = el.width * ITEM_CONTENT_RATIO;
+  const h = el.height * ITEM_CONTENT_RATIO;
+  return { x: (el.width - w) / 2, y: el.height - h, w, h };
+}
+
 export interface RenderElement {
   /** Path key: top-level index, then ".children.<i>" segments. */
   key: string;
