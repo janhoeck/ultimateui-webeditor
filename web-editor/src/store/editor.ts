@@ -6,6 +6,7 @@ import {
   exportWorkspaceZip,
   importWorkspaceZip,
 } from "@/lib/workspace";
+import { GRID_SIZES } from "@/lib/render";
 
 export type ViewMode = "gui" | "hud";
 
@@ -62,6 +63,10 @@ export interface EditorState {
   animPlaying: boolean;
   /** Sample values substituted for %placeholders% in the canvas preview. */
   placeholderValues: Record<string, string>;
+  /** Grid snapping on/off (editor preference — persisted in its own localStorage key). */
+  gridEnabled: boolean;
+  /** Grid cell size in virtual-screen units (one of GRID_SIZES). */
+  gridSize: number;
   /**
    * Bumped after every in-place document mutation so React re-renders;
    * the documents themselves are mutated (never replaced) to keep the
@@ -86,6 +91,10 @@ export interface EditorState {
   setAnimTick(tick: number | null): void;
   setAnimPlaying(playing: boolean): void;
   setPlaceholderValue(name: string, value: string | undefined): void;
+  toggleGrid(): void;
+  setGridSize(size: number): void;
+  /** Re-read persisted grid prefs (called once on editor mount, post-hydration). */
+  restoreGridPrefs(): void;
   touch(): void;
   closeAll(): void;
 
@@ -127,6 +136,42 @@ function pushHistory(entry: HistoryEntry): void {
   historyIndex = history.length;
 }
 
+// Grid prefs live in their own key: they are an editor preference, not
+// workspace content — they must never end up in the page YAML or the
+// workspace autosave payload.
+const GRID_STORAGE_KEY = "uui-web-editor-grid-v1";
+
+export interface GridPrefs {
+  enabled: boolean;
+  size: number;
+}
+
+export function loadGridPrefs(): GridPrefs {
+  try {
+    const raw = localStorage.getItem(GRID_STORAGE_KEY);
+    if (raw) {
+      const p = JSON.parse(raw);
+      if (
+        typeof p?.enabled === "boolean" &&
+        (GRID_SIZES as readonly number[]).includes(p?.size)
+      ) {
+        return { enabled: p.enabled, size: p.size };
+      }
+    }
+  } catch {
+    // no localStorage (SSR) or corrupt payload — fall through to defaults
+  }
+  return { enabled: false, size: 20 };
+}
+
+function saveGridPrefs(enabled: boolean, size: number): void {
+  try {
+    localStorage.setItem(GRID_STORAGE_KEY, JSON.stringify({ enabled, size }));
+  } catch {
+    // quota exceeded / SSR — the preference just won't persist
+  }
+}
+
 export const useEditorStore = create<EditorState>((set, get) => ({
   pages: {},
   effects: {},
@@ -147,6 +192,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     player_name: "Steve",
     server_online: "42",
   },
+  // Defaults here; real prefs are restored post-mount (restoreGridPrefs) so
+  // SSR markup and the first client render agree (no hydration mismatch).
+  gridEnabled: false,
+  gridSize: 20,
   version: 0,
 
   openYamlFile(fileName, text, hint) {
@@ -337,6 +386,26 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       else next[name] = value;
       return { placeholderValues: next, version: s.version + 1 };
     });
+  },
+
+  toggleGrid() {
+    set((s) => {
+      const gridEnabled = !s.gridEnabled;
+      saveGridPrefs(gridEnabled, s.gridSize);
+      return { gridEnabled };
+    });
+  },
+
+  setGridSize(size) {
+    set((s) => {
+      saveGridPrefs(s.gridEnabled, size);
+      return { gridSize: size };
+    });
+  },
+
+  restoreGridPrefs() {
+    const p = loadGridPrefs();
+    set({ gridEnabled: p.enabled, gridSize: p.size });
   },
 
   touch() {
