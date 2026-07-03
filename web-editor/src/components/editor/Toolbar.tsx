@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import {
   AlignCenterHorizontal,
   Clapperboard,
+  Grid3x3,
   MousePointer2,
   MousePointerClick,
   PaintBucket,
@@ -19,6 +20,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { isEditableEventTarget } from "@/lib/utils";
+import { GRID_SIZES } from "@/lib/render";
 import { EditorTool, useEditorStore } from "@/store/editor";
 
 const TOOLS: { id: EditorTool; icon: typeof MousePointer2; label: string; hotkey?: string; disabled?: boolean }[] = [
@@ -37,9 +39,14 @@ export function Toolbar() {
   const store = useEditorStore();
 
   useEffect(() => {
+    useEditorStore.getState().restoreGridPrefs();
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (isEditableEventTarget(e.target)) return;
+      if (e.key.toLowerCase() === "g") {
+        useEditorStore.getState().toggleGrid();
+        return;
+      }
       const tool = TOOLS.find((t) => !t.disabled && t.hotkey === e.key.toLowerCase());
       if (tool) useEditorStore.getState().setTool(tool.id);
     };
@@ -79,6 +86,41 @@ export function Toolbar() {
             </Tooltip>
           );
         })}
+        <div className="mt-1 flex flex-col items-center gap-1 border-t border-zinc-800 pt-1.5">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                data-testid="grid-toggle"
+                aria-label="Grid (G) — snap moving/scaling to a fixed grid"
+                aria-pressed={store.gridEnabled}
+                className={`grid h-8 w-8 place-items-center rounded-md transition-colors ${
+                  store.gridEnabled
+                    ? "bg-sky-500/20 text-sky-300"
+                    : "text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+                }`}
+                onClick={() => store.toggleGrid()}
+              >
+                <Grid3x3 className="h-4 w-4" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="right" className="text-xs">
+              Grid (G) — snap moving/scaling to a fixed grid
+            </TooltipContent>
+          </Tooltip>
+          <select
+            data-testid="grid-size"
+            aria-label="Grid size"
+            className="w-9 rounded border border-zinc-800 bg-[#101114] px-0.5 py-0.5 text-center text-[10px] text-zinc-400"
+            value={store.gridSize}
+            onChange={(e) => store.setGridSize(Number(e.target.value))}
+          >
+            {GRID_SIZES.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+        </div>
         <div className="mt-auto flex flex-col items-center gap-1 pb-1">
           <label
             title="Active color (Fill tool)"
