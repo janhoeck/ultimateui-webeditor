@@ -106,3 +106,82 @@ blocks:
     expect(blockAt(name).y()).toBe(122);
   });
 });
+
+const ROTATED_PAGE = `name: grid
+blocks:
+- type: block
+  id: a
+  x: 100.0
+  y: 100.0
+  width: 50.0
+  height: 50.0
+  rotation: 45.0
+`;
+
+function selectBlock() {
+  fireEvent.pointerDown(screen.getByTestId("el-0"), { button: 0 });
+  fireEvent.pointerUp(window);
+}
+
+function dragHandle(id: string, dx: number, dy: number, opts: { shiftKey?: boolean } = {}) {
+  fireEvent.pointerDown(screen.getByTestId(`scale-handle-${id}`), {
+    button: 0,
+    clientX: 0,
+    clientY: 0,
+  });
+  fireEvent.pointerMove(window, { clientX: dx, clientY: dy, ...opts });
+  fireEvent.pointerUp(window);
+}
+
+describe("EditorCanvas grid resize snapping", () => {
+  it("grid off: resize stays free", () => {
+    const name = setup();
+    render(<EditorCanvas />);
+    selectBlock();
+    dragHandle("e", 17, 0);
+    expect(blockAt(name).width()).toBe(67);
+  });
+
+  it("grid on: e-handle snaps the right edge to a grid line", () => {
+    const name = setup();
+    useEditorStore.setState({ gridEnabled: true });
+    render(<EditorCanvas />);
+    selectBlock();
+    dragHandle("e", 17, 0);
+    // right edge 150+17=167 -> 160 => width 60; origin untouched
+    expect(blockAt(name).width()).toBe(60);
+    expect(blockAt(name).x()).toBe(100);
+  });
+
+  it("grid on: w-handle snaps the left edge and offsets x", () => {
+    const name = setup();
+    useEditorStore.setState({ gridEnabled: true });
+    render(<EditorCanvas />);
+    selectBlock();
+    dragHandle("w", -13, 0);
+    // left edge 100-13=87 -> 80 => x 80, width 70
+    expect(blockAt(name).x()).toBe(80);
+    expect(blockAt(name).width()).toBe(70);
+  });
+
+  it("grid on + shift on a corner keeps proportional resize (no grid)", () => {
+    const name = setup();
+    useEditorStore.setState({ gridEnabled: true });
+    render(<EditorCanvas />);
+    selectBlock();
+    dragHandle("se", 17, 3, { shiftKey: true });
+    // proportional (ratio 1): both follow the dominant axis, unquantized
+    expect(blockAt(name).width()).toBe(67);
+    expect(blockAt(name).height()).toBe(67);
+  });
+
+  it("grid on: rotated elements quantize width to grid multiples", () => {
+    const name = setup(ROTATED_PAGE);
+    useEditorStore.setState({ gridEnabled: true });
+    render(<EditorCanvas />);
+    selectBlock();
+    dragHandle("e", 17, 0);
+    // local dx = 17*cos45 ~= 12.02 -> 62.02 -> nearest multiple 60
+    expect(blockAt(name).width()).toBe(60);
+  });
+});

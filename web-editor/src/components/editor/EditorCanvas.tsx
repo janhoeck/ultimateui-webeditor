@@ -21,7 +21,9 @@ import {
   flattenPage,
   invertMatrix,
   itemContentRect,
+  snapLengthToGrid,
   snapMoveToGrid,
+  snapToGridLine,
   toCssMatrix,
 } from "@/lib/render";
 import {
@@ -77,6 +79,10 @@ interface ScaleDrag {
   startClientY: number;
   invMatrix: ReturnType<typeof invertMatrix>;
   moved: boolean;
+  /** World-space box origin + axis-alignment at drag start (grid resize). */
+  worldLeft: number;
+  worldTop: number;
+  axisAligned: boolean;
 }
 
 /** Element-local rect (pre-transform), same space the box (0,0,w,h) lives in. */
@@ -233,6 +239,7 @@ export function EditorCanvas() {
       const d = drag.current;
       if (!d) return;
       const zoom = useEditorStore.getState().viewport.zoom || 1;
+      const { gridEnabled, gridSize } = useEditorStore.getState();
       const dxScreen = (e.clientX - d.startClientX) / zoom;
       const dyScreen = (e.clientY - d.startClientY) / zoom;
       if (!d.moved && Math.abs(dxScreen) < 0.5 && Math.abs(dyScreen) < 0.5) return;
@@ -241,7 +248,6 @@ export function EditorCanvas() {
       if (d.kind === "move") {
         let snapDx = 0;
         let snapDy = 0;
-        const { gridEnabled, gridSize } = useEditorStore.getState();
         if (e.shiftKey && d.blocks.length > 0) {
           const primary = d.blocks[0];
           const movedRect: SnapRect = {
@@ -315,6 +321,26 @@ export function EditorCanvas() {
           } else {
             const newH = Math.max(1, d.startH + dh);
             dw = newH * ratio - d.startW;
+          }
+        }
+        if (gridEnabled && !e.shiftKey) {
+          if (d.axisAligned) {
+            // Snap the dragged edge(s) onto grid lines.
+            if (d.handle.includes("e"))
+              dw = snapToGridLine(d.worldLeft + d.startW + dw, gridSize) - d.worldLeft - d.startW;
+            if (d.handle.includes("w"))
+              dw = d.worldLeft - snapToGridLine(d.worldLeft - dw, gridSize);
+            if (d.handle.includes("s"))
+              dh = snapToGridLine(d.worldTop + d.startH + dh, gridSize) - d.worldTop - d.startH;
+            if (d.handle.includes("n"))
+              dh = d.worldTop - snapToGridLine(d.worldTop - dh, gridSize);
+          } else {
+            // Rotated/mirrored: grid lines are undefined for a tilted edge —
+            // quantize the size to grid multiples instead (spec §1).
+            if (d.handle.includes("e") || d.handle.includes("w"))
+              dw = snapLengthToGrid(d.startW + dw, gridSize) - d.startW;
+            if (d.handle.includes("n") || d.handle.includes("s"))
+              dh = snapLengthToGrid(d.startH + dh, gridSize) - d.startH;
           }
         }
         const w = Math.max(1, Math.round(d.startW + dw));
@@ -677,6 +703,15 @@ export function EditorCanvas() {
                         startClientY: e.clientY,
                         invMatrix: invertMatrix(el.matrix),
                         moved: false,
+                        worldLeft: el.matrix.e,
+                        worldTop: el.matrix.f,
+                        // pure translation: world edges stay axis-aligned, so
+                        // they can land exactly on grid lines
+                        axisAligned:
+                          Math.abs(el.matrix.a - 1) < 1e-6 &&
+                          Math.abs(el.matrix.d - 1) < 1e-6 &&
+                          Math.abs(el.matrix.b) < 1e-6 &&
+                          Math.abs(el.matrix.c) < 1e-6,
                       };
                     }}
                   />
