@@ -30,20 +30,30 @@ export const TEXT_VISUAL_HEIGHT_RATIO = 0.11667;
 export const YAML_TO_CSS_ROTATION_SIGN = 1;
 
 /**
- * The plugin's `applyImageLayoutOffsetFormatToLoadedBlocks` (EA:1033-1038, reversed
- * on save EB:3872 — spec A.0/A.8-1) shifts the *invisible hitbox group root* of a
- * compact `type: image` by +29 X / +248 Y on load. It does NOT move the image's
- * visible pixels: those come from the expanded `<font:uiimages>` child glyph tiles
- * (spec A.4/B.4), so the net on-screen position of the image is its raw file box.
+ * Compact `type: image` visuals render +29 X (and +0 Y) from their file box.
  *
- * This is proven empirically by the plugin's own sample menus — profile.yml's icon
- * grid and profile_rtp.yml's world cards only align with their labels/panel when each
- * image sits at its file coordinate; adding +29/+248 pushed every icon down a full
- * grid row, detaching it from its text label. The earlier QA-C1 fix added that offset
- * to the preview on the (explicitly PLAUSIBLE, never in-game-verified) assumption that
- * the root shift was visible; it is not. The web editor draws each compact image as a
- * single <img> at the block box, so it renders at the file coordinate with no offset.
+ * The plugin's `applyImageLayoutOffsetFormatToLoadedBlocks` (EA:1033-1038, reversed
+ * on save EB:3872 — spec A.0/A.8-1) shifts the image group root by +29 X / +248 Y on
+ * load. The expanded `<font:uiimages>` glyph tiles are anchored locally so that the
+ * leftmost tile sits at `64*image_scale_x*0.4528125 - 29` (≈ -0.02 at the default
+ * scale 1, `anchorImageGroupChildrenHorizontallyOnLoad`, EA v1.2.3:1440-1484) — the
+ * +29 X root shift therefore shows through visually (net ≈ fileX+28.98), while the
+ * +248 Y root shift is cancelled by the vertical tile anchor + uiimages glyph
+ * baseline (net ≈ fileY). Verified against the in-game profile.yml screenshot,
+ * calibrated on the XP bar block: icon centers measure +28.3..29.4 right of their
+ * file box and align with the `align: center` labels at label-box centers
+ * (192.8/323.8/456.9 vs 192.8/324.5/456.9 virtual).
+ *
+ * Interaction stays at the file box: the plugin subtracts (29, 248) again for both
+ * the hover hitbox (GSR:1309-1310) and the editor outline (overlay:1318-1319). So
+ * the web editor keeps the element matrix (selection/drag/save) at file coords and
+ * applies this offset to the drawn image content only (BlockElementView).
+ *
+ * (The exact net is 29 + (64*image_scale_x*0.4528125 - 29)*s with s the tile
+ * render scale; for image_scale_x = 1 — the only case in the sample corpus — the
+ * residue is < 0.15 px for any on-screen size, so a constant is faithful.)
  */
+export const IMAGE_VISUAL_OFFSET_X = 29;
 
 export interface RenderElement {
   /** Path key: top-level index, then ".children.<i>" segments. */

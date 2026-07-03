@@ -81,6 +81,105 @@ describe("PageCanvas", () => {
     expect(item).toBeDefined();
   });
 
+  it("bottom-anchors the player head in its box, not centered", () => {
+    // In-game the ItemDisplay rests its bottom edge on the box bottom (the
+    // plugin's -0.56x height item shift nets to bottom-anchored); a centered
+    // head floats ~0.2x height too high. See ItemContent in BlockElementView.
+    const page = loadPage("examples/Profile/pages/profile.yml");
+    render(<PageCanvas page={page} images={{}} mode="gui" />);
+    const headImg = screen
+      .getByTestId("page-canvas")
+      .querySelector("img[src*='mc-heads']") as HTMLImageElement | null;
+    expect(headImg).not.toBeNull();
+    expect(headImg!.style.bottom).toBe("0px");
+    expect(headImg!.style.top).toBe("");
+  });
+
+  it("shifts image visuals +29px right inside their box (in-game glyph tile offset)", () => {
+    // In-game, compact `type: image` visuals render at fileX+29: the loader
+    // shifts the group root +29 X and the leftmost glyph tile anchors at
+    // 64*0.4528125-29 ≈ 0 local, so tiles land at fileX+28.98. Measured on the
+    // in-game profile.yml screenshot: icon centers sit +28.3..29.4 right of
+    // their file box (aligning with the label text at label-box centers).
+    // The box itself (selection/hitbox) stays at the file coordinate, matching
+    // the plugin's -29/-248 hitbox/outline corrections.
+    const page = loadPage("examples/Profile/pages/profile.yml");
+    render(
+      <PageCanvas page={page} images={{ crafting: "/img/crafting.png" }} mode="gui" />,
+    );
+    const box = screen.getByTestId("el-1"); // img_crafting, x=121 y=546
+    expect(box.style.transform).toBe("matrix(1, 0, 0, 1, 121, 546)");
+    const img = box.querySelector("img") as HTMLImageElement | null;
+    expect(img).not.toBeNull();
+    expect(img!.style.left).toBe("29px");
+  });
+
+  it("sizes the player head at 55% of its box (in-game measured ratio)", () => {
+    // Measured on the in-game stats_player reference: a PLAYER_HEAD in a
+    // 105.4px box renders 57.7px wide (0.547), centered, chin at box bottom.
+    const page = loadPage("examples/stats_player.yml");
+    render(<PageCanvas page={page} images={{}} mode="hud" />);
+    const headImg = screen
+      .getByTestId("page-canvas")
+      .querySelector("img[src*='mc-heads']") as HTMLImageElement | null;
+    expect(headImg).not.toBeNull();
+    expect(parseFloat(headImg!.style.width)).toBeCloseTo(55, 5);
+    expect(parseFloat(headImg!.style.height)).toBeCloseTo(55, 5);
+    expect(parseFloat(headImg!.style.left)).toBeCloseTo(22.5, 2);
+    expect(headImg!.style.bottom).toBe("0px");
+  });
+
+  it("lands the text cap band at y + c/8 (in-game vertical metrics)", () => {
+    // In-game the cap band of a text element spans [y + c/8, y + c] with
+    // c = 0.11667*h (stats_player "25M" measured [115.2, 129.3] for y=113,
+    // h=128.57). The line box is shifted up so Silkscreen's cap top (~0.3em
+    // below the line-box top at our font size) lands at y + c/8.
+    const page = loadPage("examples/stats_player.yml");
+    render(<PageCanvas page={page} images={{}} mode="hud" />);
+    const text = screen.getByTestId("el-5"); // " <#f0d030>25M", h=128.571...
+    expect(text.textContent).toContain("25M");
+    const line = text.querySelector("div.mc-text") as HTMLElement;
+    const c = 128.57142857142856 * 0.11667;
+    const expectedTop = c / 8 - 0.3 * (c * 1.35);
+    expect(parseFloat(line.style.top)).toBeCloseTo(expectedTop, 3);
+  });
+
+  it("anchors left-aligned text at the in-game wrap box (stats_display event message)", () => {
+    // In-game, LEFT text starts at the left edge of a text-wrap-wide layout
+    // box centered on the display entity (x + w/2 − w*1.25/160 + w*1.055) —
+    // NOT at x. stats_display's wrap-500 event message measures in-game at
+    // virtual 790.1 (x=1086, predicted 789.5): 296px left of its x, inside
+    // its child pill at 776..1194.
+    const page = loadPage("examples/stats_display.yml");
+    render(<PageCanvas page={page} images={{}} mode="hud" />);
+    const el = screen.getByTestId("el-4");
+    expect(el.textContent).toContain("Example Event Message");
+    const line = el.querySelector("div.mc-text") as HTMLElement;
+    const guiPx = ((128.57142857142856 * 0.11667) / 8) * 1.055;
+    const expectedLeft = 128 / 2 - (128 * 1.25) / 160 + 128 * 1.055 - (500 * guiPx) / 2;
+    expect(parseFloat(line.style.left)).toBeCloseTo(expectedLeft, 3);
+    expect(parseFloat(line.style.maxWidth)).toBeCloseTo(500 * guiPx, 3);
+  });
+
+  it("normalizes small-caps and icon glyphs for display (stats_scoreboard)", () => {
+    // Unicode small capitals (ᴘʟᴀʏᴇʀ) have no glyphs in the canvas font and
+    // fall back to a system font; pictographic icons (☄ ★ ⌚ …) render as
+    // oversized emoji off the text baseline. Small caps map to ASCII lowercase
+    // (the canvas font's lowercase IS small caps, like Minecraft's); icons
+    // render at 0.72em ≈ cap height on the baseline. Display-only — the YAML
+    // text is untouched.
+    const page = loadPage("examples/stats_scoreboard.yml");
+    render(<PageCanvas page={page} images={{}} mode="hud" />);
+    const player = screen.getByTestId("el-3"); // '☄ &fᴘʟᴀʏᴇʀ: %player_name%'
+    expect(player.textContent).toContain("player:");
+    expect(player.textContent).not.toContain("ᴘʟᴀʏᴇʀ");
+    const icon = Array.from(player.querySelectorAll("span")).find(
+      (s) => s.textContent === "☄",
+    ) as HTMLElement | undefined;
+    expect(icon).toBeDefined();
+    expect(icon!.style.fontSize).toBe("0.72em");
+  });
+
   it("resolves expression widths on the canvas (stats_level progress bar)", () => {
     const page = loadPage("examples/stats_level.yml");
     render(<PageCanvas page={page} images={{}} mode="hud" />);

@@ -165,16 +165,17 @@ describe("QA-C2: component references inside children", () => {
   });
 });
 
-describe("QA-C1 (reverted): compact type: image roots render at file coordinates", () => {
-  // The plugin's applyImageLayoutOffsetFormatToLoadedBlocks shifts the invisible
-  // hitbox GROUP ROOT by +29 X / +248 Y on load, but the visible pixels come from the
-  // expanded <font:uiimages> child glyph tiles (spec A.4/B.4). The net on-screen position
-  // of the image is its file position — proven empirically: the plugin's own sample menus
-  // (profile.yml icon grid, profile_rtp.yml world cards) only line up with their labels
-  // when the image sits at its raw file coordinate. The web editor draws each compact image
-  // as a single <img> at that box, so it must NOT add the root offset (doing so detached
-  // every icon from its label by a full grid row).
-  it("renders compact type: image roots at their file coordinate (no visible load offset)", () => {
+describe("compact type: image boxes stay at file coordinates (visual offset is content-only)", () => {
+  // The plugin shifts the image group root +29 X / +248 Y on load but subtracts
+  // (29, 248) again for the hover hitbox (GSR:1309) and editor outline
+  // (overlay:1318), so interaction lives at the file box. The +29 X *does* show
+  // through on the visible glyph tiles (net ≈ fileX+28.98, verified against the
+  // in-game profile.yml screenshot); the web editor applies that as a
+  // content-only offset inside BlockElementView (IMAGE_VISUAL_OFFSET_X), so the
+  // element MATRIX — selection, drag, save — must remain at the raw file
+  // coordinate. Adding the offset to the matrix (the original QA-C1 attempt,
+  // which also wrongly applied +248 Y) detached every icon from its label.
+  it("keeps compact type: image roots' matrix at their file coordinate", () => {
     const page = new PageModel(
       parseUiDocument(
         [
