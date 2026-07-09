@@ -140,6 +140,9 @@ function appendedCopyKey(
   return prefix + String(count - 1);
 }
 
+/** Bundled HUD reference backdrop (served from public/). */
+const REFERENCE_IMAGE_URL = "/hud-reference/minecraft-hud.jpg";
+
 const HANDLES: { id: string; x: number; y: number; cursor: string }[] = [
   { id: "nw", x: 0, y: 0, cursor: "nwse-resize" },
   { id: "n", x: 0.5, y: 0, cursor: "ns-resize" },
@@ -633,6 +636,11 @@ export function EditorCanvas() {
         animTick={store.animTick ?? undefined}
         components={store.components}
         placeholderValues={store.placeholderValues}
+        reference={
+          store.referenceEnabled
+            ? { url: REFERENCE_IMAGE_URL, opacity: store.referenceOpacity }
+            : undefined
+        }
         interactive
       />
 

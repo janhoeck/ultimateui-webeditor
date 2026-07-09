@@ -68,6 +68,14 @@ export interface EditorState {
   /** Grid cell size in virtual-screen units (one of GRID_SIZES). */
   gridSize: number;
   /**
+   * HUD reference overlay (editor aid): a faint Minecraft screenshot rendered
+   * behind the blocks so the user can place UI around the real hotbar.
+   * Editor preference — persisted in its own localStorage key, never in the YAML.
+   */
+  referenceEnabled: boolean;
+  /** Reference overlay opacity, 0–1. */
+  referenceOpacity: number;
+  /**
    * Bumped after every in-place document mutation so React re-renders;
    * the documents themselves are mutated (never replaced) to keep the
    * lossless byte-preserving tree intact.
@@ -95,6 +103,10 @@ export interface EditorState {
   setGridSize(size: number): void;
   /** Re-read persisted grid prefs (called once on editor mount, post-hydration). */
   restoreGridPrefs(): void;
+  toggleReference(): void;
+  setReferenceOpacity(opacity: number): void;
+  /** Re-read persisted reference prefs (called once on editor mount). */
+  restoreReferencePrefs(): void;
   touch(): void;
   closeAll(): void;
 
@@ -172,6 +184,44 @@ function saveGridPrefs(enabled: boolean, size: number): void {
   }
 }
 
+// Reference-overlay prefs live in their own key: like the grid, they are an
+// editor preference, not workspace content — they must never end up in the
+// page YAML or the workspace autosave payload.
+const REFERENCE_STORAGE_KEY = "uui-web-editor-reference-v1";
+
+export interface ReferencePrefs {
+  enabled: boolean;
+  opacity: number;
+}
+
+/** Clamp opacity to [0,1]; a corrupt/NaN value falls back to the default. */
+function clampOpacity(o: number): number {
+  return Number.isFinite(o) ? Math.min(1, Math.max(0, o)) : 0.3;
+}
+
+export function loadReferencePrefs(): ReferencePrefs {
+  try {
+    const raw = localStorage.getItem(REFERENCE_STORAGE_KEY);
+    if (raw) {
+      const p = JSON.parse(raw);
+      if (typeof p?.enabled === "boolean" && typeof p?.opacity === "number") {
+        return { enabled: p.enabled, opacity: clampOpacity(p.opacity) };
+      }
+    }
+  } catch {
+    // no localStorage (SSR) or corrupt payload — fall through to defaults
+  }
+  return { enabled: true, opacity: 0.3 };
+}
+
+function saveReferencePrefs(enabled: boolean, opacity: number): void {
+  try {
+    localStorage.setItem(REFERENCE_STORAGE_KEY, JSON.stringify({ enabled, opacity }));
+  } catch {
+    // quota exceeded / SSR — the preference just won't persist
+  }
+}
+
 export const useEditorStore = create<EditorState>((set, get) => ({
   pages: {},
   effects: {},
@@ -196,6 +246,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   // SSR markup and the first client render agree (no hydration mismatch).
   gridEnabled: false,
   gridSize: 20,
+  // Reference overlay defaults ON so the hotbar guide is visible immediately;
+  // like the grid, real prefs are restored post-mount (restoreReferencePrefs)
+  // so SSR markup and the first client render agree (no hydration mismatch).
+  referenceEnabled: true,
+  referenceOpacity: 0.3,
   version: 0,
 
   openYamlFile(fileName, text, hint) {
@@ -406,6 +461,27 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   restoreGridPrefs() {
     const p = loadGridPrefs();
     set({ gridEnabled: p.enabled, gridSize: p.size });
+  },
+
+  toggleReference() {
+    set((s) => {
+      const referenceEnabled = !s.referenceEnabled;
+      saveReferencePrefs(referenceEnabled, s.referenceOpacity);
+      return { referenceEnabled };
+    });
+  },
+
+  setReferenceOpacity(opacity) {
+    set((s) => {
+      const referenceOpacity = clampOpacity(opacity);
+      saveReferencePrefs(s.referenceEnabled, referenceOpacity);
+      return { referenceOpacity };
+    });
+  },
+
+  restoreReferencePrefs() {
+    const p = loadReferencePrefs();
+    set({ referenceEnabled: p.enabled, referenceOpacity: p.opacity });
   },
 
   touch() {

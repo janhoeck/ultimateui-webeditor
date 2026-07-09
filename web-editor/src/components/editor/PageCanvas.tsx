@@ -20,6 +20,11 @@ export interface PageCanvasProps {
   components?: Record<string, string>;
   /** Sample values for %placeholder% substitution in numeric fields. */
   placeholderValues?: Record<string, string>;
+  /**
+   * Optional HUD reference backdrop (editor aid): a faint image drawn behind
+   * the blocks so the user can position UI around the real hotbar.
+   */
+  reference?: { url: string; opacity: number };
 }
 
 function CursorOverlay({ x, y }: { x: number; y: number }) {
@@ -57,6 +62,7 @@ export function PageCanvas({
   animTick,
   components,
   placeholderValues,
+  reference,
 }: PageCanvasProps) {
   const screen = page.screen();
   const elements = useMemo(
@@ -81,6 +87,24 @@ export function PageCanvas({
           "radial-gradient(120% 120% at 50% 40%, #3b4252 0%, #23272e 55%, #16181d 100%)",
       }}
     >
+      {/* HUD reference backdrop: first child so it sits over the gradient but
+          behind every block. Anchored bottom-center so the hotbar stays put
+          even if the screen size differs from the image's 1920x1080. */}
+      {reference && (
+        <div
+          data-testid="hud-reference"
+          aria-hidden
+          className="absolute inset-0"
+          style={{
+            pointerEvents: "none",
+            backgroundImage: `url(${reference.url})`,
+            backgroundSize: "cover",
+            backgroundPosition: "center bottom",
+            backgroundRepeat: "no-repeat",
+            opacity: reference.opacity,
+          }}
+        />
+      )}
       {elements.map((el) => (
         <BlockElementView
           key={el.key}
