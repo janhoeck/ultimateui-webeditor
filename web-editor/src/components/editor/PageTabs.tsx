@@ -77,7 +77,7 @@ export function PageTabs({ onNewPage }: { onNewPage: () => void }) {
       >
         <DialogContent className="max-w-sm">
           <DialogHeader>
-            <DialogTitle>Remove page "{pageToRemove}"?</DialogTitle>
+            <DialogTitle>Remove page “{pageToRemove}”?</DialogTitle>
             <DialogDescription>
               This discards it from the editor. Export it first if you want to
               keep it.

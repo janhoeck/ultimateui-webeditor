@@ -81,7 +81,7 @@ export function NewPageDialog({
           />
           {duplicate && (
             <p role="alert" className="mt-1 text-[10px] leading-3 text-red-400">
-              A page named "{name}" already exists.
+              A page named “{name}” already exists.
             </p>
           )}
         </div>
