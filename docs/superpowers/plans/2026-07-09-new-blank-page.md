@@ -98,9 +98,9 @@ In `src/store/editor.ts`, in the `EditorState` interface, right after the `close
 ```ts
   /** Create a new empty page (blank 1920×1080 canvas) and make it active. Returns false on empty/duplicate name. */
   createBlankPage(name: string): boolean;
-  /** Remove a single page from the workspace. */
-  removePage(name: string): void;
 ```
+
+(Task 2 adds the `removePage` signature; keeping each task's interface addition with its implementation avoids a placeholder stub.)
 
 - [ ] **Step 4: Implement `createBlankPage`**
 
@@ -124,12 +124,6 @@ In `src/store/editor.ts`, inside the `create<EditorState>((set, get) => ({ ... }
     }));
     return true;
   },
-```
-
-(Leave `removePage` for Task 2 — but the interface already declares it. To keep the file compiling between tasks, add a temporary stub directly below `createBlankPage`:)
-
-```ts
-  removePage() {},
 ```
 
 - [ ] **Step 5: Run the test to verify it passes**
@@ -157,7 +151,7 @@ EOF
 ### Task 2: Store action `removePage`
 
 **Files:**
-- Modify: `src/store/editor.ts` (replace the `removePage() {}` stub from Task 1; the interface signature already exists)
+- Modify: `src/store/editor.ts` (add `removePage` to the `EditorState` interface and the store implementation)
 - Test: `test/store/page-crud.test.ts` (extend)
 
 **Interfaces:**
@@ -225,9 +219,16 @@ Add `PageModel` to the existing import at the top of the file if it is not alrea
 Run: `npm test -- test/store/page-crud.test.ts`
 Expected: FAIL — the `removePage` stub does nothing, so e.g. `s().pages["alpha"]` is still defined.
 
-- [ ] **Step 3: Implement `removePage`**
+- [ ] **Step 3: Add the interface signature and implement `removePage`**
 
-In `src/store/editor.ts`, replace the `removePage() {},` stub with:
+Add to the `EditorState` interface, right after the `createBlankPage(name: string): boolean;` line from Task 1:
+
+```ts
+  /** Remove a single page from the workspace. */
+  removePage(name: string): void;
+```
+
+Then, in the store object immediately after the `createBlankPage` method, add:
 
 ```ts
   removePage(name) {
