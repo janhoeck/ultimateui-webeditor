@@ -111,6 +111,8 @@ export interface EditorState {
   closeAll(): void;
   /** Create a new empty page (blank 1920×1080 canvas) and make it active. Returns false on empty/duplicate name. */
   createBlankPage(name: string): boolean;
+  /** Remove a single page from the workspace. */
+  removePage(name: string): void;
 
   // -- undo/redo (text-snapshot transactions) --------------------------------
   beginEdit(pageName?: string): void;
@@ -526,6 +528,25 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       version: state.version + 1,
     }));
     return true;
+  },
+
+  removePage(name) {
+    const state = get();
+    if (!state.pages[name]) return;
+    // Purge this page's undo entries and keep the undo/redo boundary correct:
+    // entries removed from before the cursor shift the cursor back by that many.
+    const removedBeforeCursor = history
+      .slice(0, historyIndex)
+      .filter((h) => h.pageName === name).length;
+    history = history.filter((h) => h.pageName !== name);
+    historyIndex -= removedBeforeCursor;
+    if (pending?.pageName === name) pending = null;
+
+    const nextPages = { ...state.pages };
+    delete nextPages[name];
+    const remaining = Object.keys(nextPages);
+    const activePage = state.activePage === name ? remaining[0] : state.activePage;
+    set({ pages: nextPages, activePage, selection: [], version: state.version + 1 });
   },
 
   beginEdit(pageName) {
