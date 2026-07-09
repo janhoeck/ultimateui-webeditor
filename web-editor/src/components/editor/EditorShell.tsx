@@ -21,7 +21,9 @@ import { DesignPanel } from "./DesignPanel";
 import { EditorCanvas } from "./EditorCanvas";
 import { EffectsDialog } from "./EffectsDialog";
 import { LayersPanel } from "./LayersPanel";
+import { NewPageDialog } from "./NewPageDialog";
 import { PageSettingsDialog } from "./PageSettingsDialog";
+import { PageTabs } from "./PageTabs";
 import { PlaceholdersDialog } from "./PlaceholdersDialog";
 import { PropertiesPanel } from "./PropertiesPanel";
 import { TimelinePanel } from "./TimelinePanel";
@@ -53,6 +55,7 @@ export function EditorShell() {
   const [dragOver, setDragOver] = useState(false);
   const [loadingSamples, setLoadingSamples] = useState(false);
   const [notices, setNotices] = useState<string[]>([]);
+  const [newPageOpen, setNewPageOpen] = useState(false);
 
   // Restore the previous session once, then autosave on every change.
   useEffect(() => {
@@ -114,8 +117,6 @@ export function EditorShell() {
     }
   }, []);
 
-  const pageNames = Object.keys(store.pages);
-
   return (
     <div
       className="flex h-screen flex-col bg-[#0b0c0e] text-zinc-200"
@@ -160,6 +161,9 @@ export function EditorShell() {
         />
         <Button size="sm" variant="outline" disabled={loadingSamples} onClick={loadSamples}>
           {loadingSamples ? "Loading…" : "Load sample UI"}
+        </Button>
+        <Button size="sm" variant="secondary" onClick={() => setNewPageOpen(true)}>
+          New page
         </Button>
         {page && store.activePage && (
           <>
@@ -262,23 +266,7 @@ export function EditorShell() {
       )}
 
       {/* Page tabs */}
-      {pageNames.length > 0 && (
-        <div className="flex h-9 shrink-0 items-center gap-1 border-b border-zinc-800 bg-[#0d0e11] px-3">
-          {pageNames.map((name) => (
-            <button
-              key={name}
-              onClick={() => store.setActivePage(name)}
-              className={`rounded-t px-3 py-1 text-xs transition-colors ${
-                store.activePage === name
-                  ? "bg-zinc-800 text-zinc-100"
-                  : "text-zinc-500 hover:bg-zinc-900 hover:text-zinc-300"
-              }`}
-            >
-              {name}
-            </button>
-          ))}
-        </div>
-      )}
+      <PageTabs onNewPage={() => setNewPageOpen(true)} />
 
       {/* Workspace */}
       <div className="flex min-h-0 flex-1">
@@ -313,7 +301,10 @@ export function EditorShell() {
                   {" packages (or drag & drop them anywhere) — or load the bundled sample UI."}
                 </p>
                 <div className="flex justify-center gap-3">
-                  <Button onClick={() => fileInputRef.current?.click()}>Open files…</Button>
+                  <Button onClick={() => setNewPageOpen(true)}>New blank page</Button>
+                  <Button variant="secondary" onClick={() => fileInputRef.current?.click()}>
+                    Open files…
+                  </Button>
                   <Button variant="secondary" disabled={loadingSamples} onClick={loadSamples}>
                     {loadingSamples ? "Loading…" : "Load sample UI"}
                   </Button>
@@ -366,6 +357,7 @@ export function EditorShell() {
           </aside>
         )}
       </div>
+      <NewPageDialog open={newPageOpen} onOpenChange={setNewPageOpen} />
     </div>
   );
 }
