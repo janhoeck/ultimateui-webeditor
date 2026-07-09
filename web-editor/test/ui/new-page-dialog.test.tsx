@@ -42,4 +42,13 @@ describe("NewPageDialog", () => {
     expect(screen.getByRole("alert")).toBeInTheDocument();
     expect(screen.getByTestId("new-page-create")).toBeDisabled();
   });
+
+  it("Cancel clears the typed name", () => {
+    render(<NewPageDialog open onOpenChange={() => {}} />);
+    fireEvent.change(screen.getByTestId("new-page-name"), { target: { value: "draft" } });
+    expect(screen.getByTestId("new-page-name")).toHaveValue("draft");
+    fireEvent.click(screen.getByText("Cancel"));
+    expect(screen.getByTestId("new-page-name")).toHaveValue("");
+    expect(screen.getByTestId("new-page-create")).toBeDisabled();
+  });
 });

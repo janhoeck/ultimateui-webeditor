@@ -86,7 +86,7 @@ export function NewPageDialog({
           )}
         </div>
         <DialogFooter>
-          <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" size="sm" onClick={() => close(false)}>
             Cancel
           </Button>
           <Button
