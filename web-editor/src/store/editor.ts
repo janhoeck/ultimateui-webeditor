@@ -109,6 +109,8 @@ export interface EditorState {
   restoreReferencePrefs(): void;
   touch(): void;
   closeAll(): void;
+  /** Create a new empty page (blank 1920×1080 canvas) and make it active. Returns false on empty/duplicate name. */
+  createBlankPage(name: string): boolean;
 
   // -- undo/redo (text-snapshot transactions) --------------------------------
   beginEdit(pageName?: string): void;
@@ -506,6 +508,24 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       animPlaying: false,
       version: 0,
     });
+  },
+
+  createBlankPage(name) {
+    const key = baseName(name).trim();
+    if (!key) return false;
+    const lower = key.toLowerCase();
+    if (Object.keys(get().pages).some((k) => k.toLowerCase() === lower)) return false;
+    // Minimal well-formed page; name-first ordering. setName re-encodes the
+    // value as a string so odd names (e.g. "123") stay strings.
+    const doc = parseUiDocument("name: page\nblocks: []\n");
+    new PageModel(doc).setName(key);
+    set((state) => ({
+      pages: { ...state.pages, [key]: doc },
+      activePage: key,
+      selection: [],
+      version: state.version + 1,
+    }));
+    return true;
   },
 
   beginEdit(pageName) {
