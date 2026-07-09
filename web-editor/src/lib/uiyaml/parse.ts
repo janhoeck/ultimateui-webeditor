@@ -15,6 +15,7 @@ import {
   UNode,
   UScalar,
   UScalarStyle,
+  USeq,
   UiYamlError,
 } from "./tree";
 import { classifyPlainScalar } from "./scalars";
