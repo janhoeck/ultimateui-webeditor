@@ -36,14 +36,82 @@ describe("TimelinePanel", () => {
     expect(useEditorStore.getState().canUndo()).toBe(true);
   });
 
-  it("selecting a keyframe shows the interpolation and deletes it", () => {
+  it("selecting a keyframe offers delete but no easing control", () => {
     const name = setup();
     render(<TimelinePanel />);
     fireEvent.click(screen.getByTestId("kf-position-45"));
-    expect(screen.getByLabelText("Interpolation")).toHaveTextContent("smooth");
+    expect(screen.getByText("Delete keyframe")).toBeInTheDocument();
+    // easing is a segment property now — never shown for a bare keyframe
+    expect(screen.queryByLabelText("Interpolation")).toBeNull();
     fireEvent.click(screen.getByText("Delete keyframe"));
     const page = new PageModel(useEditorStore.getState().pages[name]);
     expect(readAnimation(page.blocks()[0])!.tracks.position.length).toBe(1);
+  });
+
+  it("interpolation is edited on the segment between two keyframes", () => {
+    setup();
+    render(<TimelinePanel />);
+    // segments are keyed by their END keyframe; the first keyframe has none
+    expect(screen.queryByTestId("seg-position-0")).toBeNull();
+    fireEvent.click(screen.getByTestId("seg-position-45"));
+    // the segment's easing is the one stored on its end keyframe (45 -> smooth)
+    expect(screen.getByLabelText("Interpolation")).toHaveTextContent("smooth");
+  });
+
+  it("shows a REC indicator only while the playhead is active", () => {
+    setup();
+    render(<TimelinePanel />);
+    expect(screen.queryByTestId("rec-indicator")).toBeNull();
+    act(() => useEditorStore.getState().setAnimTick(0));
+    expect(screen.getByTestId("rec-indicator")).toBeInTheDocument();
+  });
+
+  it("the rotation track control records a rotation keyframe (seeds start from base)", () => {
+    const name = setup();
+    render(<TimelinePanel />);
+    act(() => useEditorStore.getState().setAnimTick(20));
+    const rot = screen.getByTestId("ctl-rotation") as HTMLInputElement;
+    fireEvent.change(rot, { target: { value: "90" } });
+    fireEvent.keyDown(rot, { key: "Enter" });
+    const anim = readAnimation(new PageModel(useEditorStore.getState().pages[name]).blocks()[0])!;
+    expect(anim.tracks.rotation.find((k) => k.tick === 20)!.value).toBe(90);
+    // seeded start keyframe from the block's base rotation (-45)
+    expect(anim.tracks.rotation.find((k) => k.tick === 0)!.value).toBe(-45);
+  });
+
+  it("the scale track controls record a scale keyframe", () => {
+    const name = setup();
+    render(<TimelinePanel />);
+    act(() => useEditorStore.getState().setAnimTick(20));
+    const w = screen.getByTestId("ctl-scale-width") as HTMLInputElement;
+    fireEvent.change(w, { target: { value: "1000" } });
+    fireEvent.keyDown(w, { key: "Enter" });
+    const anim = readAnimation(new PageModel(useEditorStore.getState().pages[name]).blocks()[0])!;
+    const kf = anim.tracks.scale.find((k) => k.tick === 20)!.value as { width: number };
+    expect(kf.width).toBe(1000);
+  });
+
+  it("the opacity slider records an opacity keyframe", () => {
+    const name = setup();
+    render(<TimelinePanel />);
+    act(() => useEditorStore.getState().setAnimTick(20));
+    const op = screen.getByTestId("ctl-opacity") as HTMLInputElement;
+    fireEvent.change(op, { target: { value: "50" } });
+    const anim = readAnimation(new PageModel(useEditorStore.getState().pages[name]).blocks()[0])!;
+    // 50 on the 0-100 UI scale == 128 on the 0-255 file scale
+    expect(anim.tracks.opacity.find((k) => k.tick === 20)!.value).toBe(128);
+  });
+
+  it("track controls edit the base pose when the playhead is off", () => {
+    const name = setup();
+    render(<TimelinePanel />);
+    // no animTick set -> not recording
+    const rot = screen.getByTestId("ctl-rotation") as HTMLInputElement;
+    fireEvent.change(rot, { target: { value: "12" } });
+    fireEvent.keyDown(rot, { key: "Enter" });
+    const block = new PageModel(useEditorStore.getState().pages[name]).blocks()[0];
+    expect(block.rotation()).toBe(12);
+    expect(readAnimation(block)!.tracks.rotation).toEqual([]); // no rotation keyframe created
   });
 
   it("scrubbing the playhead moves the canvas preview state", () => {

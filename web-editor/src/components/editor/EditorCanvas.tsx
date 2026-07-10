@@ -10,7 +10,13 @@ import {
   useRef,
   useState,
 } from "react";
-import { BlockType, offsetRawCoord } from "@/lib/model";
+import {
+  BlockType,
+  PositionKeyValue,
+  offsetRawCoord,
+  recordKeyframeEdit,
+  sampleTrackValue,
+} from "@/lib/model";
 import { UScalarValue } from "@/lib/uiyaml";
 import {
   RenderElement,
@@ -85,6 +91,25 @@ interface ScaleDrag {
   axisAligned: boolean;
 }
 
+/**
+ * Record-mode drag (Animation tool, playhead active): moving the element writes
+ * a position keyframe at the playhead tick instead of the resting base pose.
+ */
+interface RecordMoveDrag {
+  kind: "record-move";
+  key: string;
+  startClientX: number;
+  startClientY: number;
+  /** Effective element-local position at the playhead when the drag began. */
+  startX: number;
+  startY: number;
+  /** Inverse of the parent linear transform (screen delta -> local delta). */
+  invParent: ReturnType<typeof invertMatrix>;
+  /** Absolute playhead tick the drag records into. */
+  tick: number;
+  moved: boolean;
+}
+
 /** Element-local rect (pre-transform), same space the box (0,0,w,h) lives in. */
 interface LocalRect {
   x: number;
@@ -157,7 +182,7 @@ const HANDLES: { id: string; x: number; y: number; cursor: string }[] = [
 export function EditorCanvas() {
   const page = useActivePage();
   const store = useEditorStore();
-  const drag = useRef<DragState | ScaleDrag | null>(null);
+  const drag = useRef<DragState | ScaleDrag | RecordMoveDrag | null>(null);
   const [guides, setGuides] = useState<{ x: number[]; y: number[] }>({ x: [], y: [] });
   const [editingText, setEditingText] = useState<string | null>(null);
   const [contextTarget, setContextTarget] = useState<{
@@ -304,7 +329,19 @@ export function EditorCanvas() {
           if (b.touchedY) block.setYRaw(offsetRawCoord(b.startYRaw, b.startY, local.y));
         }
         store.touch();
-      } else {
+      } else if (d.kind === "record-move") {
+        // Record mode: write a position keyframe at the playhead instead of the
+        // resting base pose. Offsets from the effective (sampled) start position
+        // so the element tracks the cursor from wherever the playhead shows it.
+        const block = page.blockByKey(d.key);
+        if (!block) return;
+        const local = applyMatrixVector(d.invParent, dxScreen, dyScreen);
+        recordKeyframeEdit(block, "position", d.tick, {
+          x: Math.round(d.startX + local.x),
+          y: Math.round(d.startY + local.y),
+        });
+        store.touch();
+      } else if (d.kind === "scale") {
         // scale
         const block = page.blockByKey(d.key);
         if (!block) return;
@@ -579,6 +616,51 @@ export function EditorCanvas() {
           if (el.type === "text" && !el.locked) {
             store.setSelection([key]);
             setEditingText(key);
+          }
+          break;
+        }
+        case "animation": {
+          // Selecting drives the timeline; dragging the selected element poses
+          // it. With the playhead on a tick that pose is recorded as a keyframe
+          // (record mode); with the playhead off it moves the resting base.
+          store.setSelection([key]);
+          const block = page.blockByKey(key);
+          if (!block || block.locked()) break;
+          const animTick = useEditorStore.getState().animTick;
+          store.beginEdit();
+          if (animTick != null) {
+            const start = sampleTrackValue("position", block, animTick) as PositionKeyValue;
+            drag.current = {
+              kind: "record-move",
+              key,
+              startClientX: e.clientX,
+              startClientY: e.clientY,
+              startX: start.x,
+              startY: start.y,
+              invParent: invertMatrix(el.parentMatrix),
+              tick: animTick,
+              moved: false,
+            };
+          } else {
+            drag.current = {
+              kind: "move",
+              startClientX: e.clientX,
+              startClientY: e.clientY,
+              moved: false,
+              blocks: [
+                {
+                  key,
+                  startX: block.x(),
+                  startY: block.y(),
+                  startXRaw: block.xRaw(),
+                  startYRaw: block.yRaw(),
+                  touchedX: false,
+                  touchedY: false,
+                  invParent: invertMatrix(el.parentMatrix),
+                  worldRect: worldRect(el, textRectsRef.current.get(key) ?? itemRectOf(el)),
+                },
+              ],
+            };
           }
           break;
         }

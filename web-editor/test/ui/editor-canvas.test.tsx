@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { EditorCanvas } from "@/components/editor/EditorCanvas";
 import { serializeUiDocument } from "@/lib/uiyaml";
-import { PageModel } from "@/lib/model";
+import { PageModel, readAnimation } from "@/lib/model";
 import { useEditorStore } from "@/store/editor";
 import { readFixture } from "../fixtures";
 
@@ -131,6 +131,47 @@ describe("EditorCanvas move tool", () => {
     const page = new PageModel(useEditorStore.getState().pages[name]);
     expect(page.blocks()[0].x()).toBe(94);
     expect(useEditorStore.getState().canUndo()).toBe(false);
+  });
+});
+
+describe("EditorCanvas animation record mode", () => {
+  beforeEach(() => setup());
+
+  it("dragging the selected element records a position keyframe at the playhead", () => {
+    const name = setup();
+    useEditorStore.getState().setTool("animation");
+    useEditorStore.getState().setSelection(["0"]);
+    useEditorStore.getState().setAnimTick(30);
+    renderCanvas();
+    // el-0 is the rounded block at x94 y209
+    fireEvent.pointerDown(screen.getByTestId("el-0"), { button: 0, clientX: 200, clientY: 400 });
+    fireEvent.pointerMove(window, { clientX: 260, clientY: 430 }); // +60,+30
+    fireEvent.pointerUp(window);
+
+    const page = new PageModel(useEditorStore.getState().pages[name]);
+    const anim = readAnimation(page.blocks()[0])!;
+    // records the new pose at the playhead (30) and seeds a start keyframe at 0
+    expect(anim.tracks.position.map((k) => k.tick)).toEqual([0, 30]);
+    expect(anim.tracks.position.find((k) => k.tick === 30)!.value).toEqual({ x: 154, y: 239 });
+    expect(anim.tracks.position.find((k) => k.tick === 0)!.value).toEqual({ x: 94, y: 209 });
+    // recording at a tick > 0 must not disturb the resting (base) pose
+    expect(page.blocks()[0].x()).toBe(94);
+    expect(useEditorStore.getState().canUndo()).toBe(true);
+  });
+
+  it("with the playhead off (animTick null) it moves the base, not a keyframe", () => {
+    const name = setup();
+    useEditorStore.getState().setTool("animation");
+    useEditorStore.getState().setSelection(["0"]);
+    useEditorStore.getState().setAnimTick(null);
+    renderCanvas();
+    fireEvent.pointerDown(screen.getByTestId("el-0"), { button: 0, clientX: 200, clientY: 400 });
+    fireEvent.pointerMove(window, { clientX: 260, clientY: 430 });
+    fireEvent.pointerUp(window);
+
+    const page = new PageModel(useEditorStore.getState().pages[name]);
+    expect(page.blocks()[0].x()).toBe(154); // base moved like the move tool
+    expect(readAnimation(page.blocks()[0])).toBeUndefined();
   });
 });
 

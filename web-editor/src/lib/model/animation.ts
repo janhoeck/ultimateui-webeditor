@@ -450,3 +450,110 @@ export function animationEndTick(anim: BlockAnimation): number {
   }
   return end;
 }
+
+// ---------------------------------------------------------------------------
+// Authoring (record mode)
+
+/**
+ * The effective value of a track for `block` at an absolute playhead tick: the
+ * sampled animation value when the track has keyframes, otherwise the element's
+ * live base value. This is what "Add keyframe" and record-mode edits read as
+ * their starting point (a partial edit — e.g. X only — keeps the other axis).
+ */
+export function sampleTrackValue(
+  track: TrackName,
+  block: BlockModel,
+  tick: number,
+): KeyframeValue {
+  const anim = readAnimation(block);
+  const sample = anim ? sampleAnimation(anim, tick) : undefined;
+  switch (track) {
+    case "position":
+      return { x: sample?.x ?? block.x(), y: sample?.y ?? block.y() };
+    case "scale":
+      return {
+        offsetX: sample?.offsetX ?? 0,
+        offsetY: sample?.offsetY ?? 0,
+        width: sample?.width ?? Math.abs(block.width()),
+        height: sample?.height ?? Math.abs(block.height()),
+      };
+    case "rotation":
+      return sample?.rotation ?? block.rotation();
+    case "opacity":
+      return sample?.opacity ?? Math.max(5, block.opacity());
+  }
+}
+
+/** The element's base (rest-pose) value for a track, ignoring any animation. */
+function baseTrackValue(track: TrackName, block: BlockModel): KeyframeValue {
+  switch (track) {
+    case "position":
+      return { x: block.x(), y: block.y() };
+    case "scale":
+      return {
+        offsetX: 0,
+        offsetY: 0,
+        width: Math.abs(block.width()),
+        height: Math.abs(block.height()),
+      };
+    case "rotation":
+      return block.rotation();
+    case "opacity":
+      return Math.max(5, block.opacity());
+  }
+}
+
+/** Write a track value onto the element's base transform (rest pose). */
+export function setBaseTrackValue(track: TrackName, block: BlockModel, value: KeyframeValue): void {
+  switch (track) {
+    case "position": {
+      const v = value as PositionKeyValue;
+      block.setX(v.x);
+      block.setY(v.y);
+      break;
+    }
+    case "scale": {
+      const v = value as ScaleKeyValue;
+      block.setWidth(v.width);
+      block.setHeight(v.height);
+      break;
+    }
+    case "rotation":
+      block.setRotation(value as number);
+      break;
+    case "opacity":
+      block.setOpacity(value as number);
+      break;
+  }
+}
+
+/**
+ * Record an element edit as a keyframe at the current playhead (record mode).
+ *
+ * `absTick` is the absolute timeline tick (playhead); the keyframe key is
+ * delay-relative. Two conveniences make a freshly-authored animation actually
+ * move when played:
+ *   - recording the FIRST keyframe of a track at a tick > 0 also seeds a start
+ *     keyframe at tick 0 from the current rest pose, so there is a from → to;
+ *   - recording at tick 0 also syncs the element base, so the resting pose
+ *     equals the animation start (no jump on Stop), matching the plugin where
+ *     `position` mirrors `keyframes.position['0']`.
+ * An existing keyframe's interpolation is preserved when it is overwritten.
+ */
+export function recordKeyframeEdit(
+  block: BlockModel,
+  track: TrackName,
+  absTick: number,
+  value: KeyframeValue,
+): void {
+  const anim = readAnimation(block);
+  const delay = anim?.delay ?? 0;
+  const kfTick = clampTick(Math.round(absTick) - delay);
+  const trackKfs = anim?.tracks[track] ?? [];
+  if (trackKfs.length === 0 && kfTick !== 0) {
+    setAnimationKeyframe(block, track, 0, baseTrackValue(track, block), "linear");
+  }
+  const existing = trackKfs.find((k) => k.tick === kfTick);
+  setAnimationKeyframe(block, track, kfTick, value, existing?.interpolation ?? "linear");
+  if (kfTick === 0) setBaseTrackValue(track, block, value);
+}

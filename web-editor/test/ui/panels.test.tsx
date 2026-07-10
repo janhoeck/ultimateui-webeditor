@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { PropertiesPanel } from "@/components/editor/PropertiesPanel";
 import { LayersPanel } from "@/components/editor/LayersPanel";
 import { serializeUiDocument } from "@/lib/uiyaml";
-import { PageModel } from "@/lib/model";
+import { PageModel, readAnimation } from "@/lib/model";
 import { useEditorStore } from "@/store/editor";
 import { readFixture } from "../fixtures";
 
@@ -145,6 +145,54 @@ describe("PropertiesPanel", () => {
     const out = serializeUiDocument(useEditorStore.getState().pages[name]);
     expect(out).toContain("  color: ff8800");
     expect(out).toContain("    tl: <#ff8800>");
+  });
+});
+
+describe("PropertiesPanel record mode", () => {
+  beforeEach(() => setup());
+
+  function armRecording(name: string, tick: number) {
+    const store = useEditorStore.getState();
+    store.setSelection(["0"]);
+    store.setTool("animation");
+    store.setAnimTick(tick);
+    return name;
+  }
+
+  it("editing X at a playhead tick > 0 records a position keyframe, base untouched", () => {
+    const name = armRecording(setup(), 20);
+    render(<PropertiesPanel />);
+    const x = screen.getByLabelText("X") as HTMLInputElement;
+    fireEvent.change(x, { target: { value: "500" } });
+    fireEvent.keyDown(x, { key: "Enter" });
+    const block = new PageModel(useEditorStore.getState().pages[name]).blocks()[0];
+    const anim = readAnimation(block)!;
+    expect((anim.tracks.position.find((k) => k.tick === 20)!.value as { x: number }).x).toBe(500);
+    expect(block.x()).toBe(94); // recording at tick > 0 leaves the base pose alone
+  });
+
+  it("editing rotation at tick 0 records a keyframe and syncs the base", () => {
+    const name = armRecording(setup(), 0);
+    render(<PropertiesPanel />);
+    const rot = screen.getByLabelText("Rotation") as HTMLInputElement;
+    fireEvent.change(rot, { target: { value: "30" } });
+    fireEvent.keyDown(rot, { key: "Enter" });
+    const block = new PageModel(useEditorStore.getState().pages[name]).blocks()[0];
+    expect(readAnimation(block)!.tracks.rotation.find((k) => k.tick === 0)!.value).toBe(30);
+    expect(block.rotation()).toBe(30); // tick-0 edit keeps rest == start
+  });
+
+  it("with the animation tool off, editing X still writes the base (no keyframe)", () => {
+    const name = setup();
+    useEditorStore.getState().setSelection(["0"]);
+    useEditorStore.getState().setTool("move");
+    render(<PropertiesPanel />);
+    const x = screen.getByLabelText("X") as HTMLInputElement;
+    fireEvent.change(x, { target: { value: "150" } });
+    fireEvent.keyDown(x, { key: "Enter" });
+    const block = new PageModel(useEditorStore.getState().pages[name]).blocks()[0];
+    expect(block.x()).toBe(150);
+    expect(readAnimation(block)).toBeUndefined();
   });
 });
 

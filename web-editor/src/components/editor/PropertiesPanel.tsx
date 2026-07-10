@@ -5,7 +5,17 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { isValidNumericInput } from "@/lib/expr";
-import { BlockModel, fileOpacityToUi, uiOpacityToFile } from "@/lib/model";
+import {
+  BlockModel,
+  KeyframeValue,
+  PositionKeyValue,
+  ScaleKeyValue,
+  TrackName,
+  fileOpacityToUi,
+  recordKeyframeEdit,
+  sampleTrackValue,
+  uiOpacityToFile,
+} from "@/lib/model";
 import { useActivePage, useEditorStore } from "@/store/editor";
 
 /**
@@ -120,6 +130,44 @@ export function PropertiesPanel() {
     store.commitEdit();
   };
 
+  // Record mode: in the Animation tool with the playhead on a tick, transform
+  // edits write a keyframe there (and the fields show the value AT that tick),
+  // instead of the resting base pose. `animTick` is forced null when the tool
+  // unmounts, so this can only be true inside the Animation tool.
+  const recording =
+    store.tool === "animation" && store.animTick != null && store.selection.length === 1;
+  const recordTick = store.animTick ?? 0;
+  const effPos = recording
+    ? (sampleTrackValue("position", block, recordTick) as PositionKeyValue)
+    : undefined;
+  const effScale = recording
+    ? (sampleTrackValue("scale", block, recordTick) as ScaleKeyValue)
+    : undefined;
+  const effRot = recording ? (sampleTrackValue("rotation", block, recordTick) as number) : undefined;
+  const effOpacity = recording
+    ? (sampleTrackValue("opacity", block, recordTick) as number)
+    : undefined;
+
+  /**
+   * Commit a numeric transform edit: record it at the playhead when recording,
+   * otherwise a normal base edit (which preserves expressions/placeholders).
+   */
+  const recordOr = (
+    track: TrackName,
+    text: string,
+    build: (eff: KeyframeValue, n: number) => KeyframeValue,
+    baseEdit: (b: BlockModel) => void,
+  ) => {
+    const n = Number(text.trim());
+    if (recording && text.trim() !== "" && Number.isFinite(n)) {
+      store.beginEdit();
+      recordKeyframeEdit(block, track, recordTick, build(sampleTrackValue(track, block, recordTick), n));
+      store.commitEdit();
+    } else {
+      edit(baseEdit);
+    }
+  };
+
   const rows: ReactNode = (
     <div className="grid grid-cols-2 gap-2 p-3">
       <RawField
@@ -139,30 +187,66 @@ export function PropertiesPanel() {
       <RawField
         id="prop-x"
         label="X"
-        value={block.rawDisplay(["position.x", "x"]) ?? "0"}
+        value={effPos ? String(Math.round(effPos.x)) : block.rawDisplay(["position.x", "x"]) ?? "0"}
         validate={isValidNumericInput}
-        onCommit={(t) => edit((b) => b.setXRaw(t))}
+        onCommit={(t) =>
+          recordOr(
+            "position",
+            t,
+            (eff, n) => ({ ...(eff as PositionKeyValue), x: n }),
+            (b) => b.setXRaw(t),
+          )
+        }
       />
       <RawField
         id="prop-y"
         label="Y"
-        value={block.rawDisplay(["position.y", "y"]) ?? "0"}
+        value={effPos ? String(Math.round(effPos.y)) : block.rawDisplay(["position.y", "y"]) ?? "0"}
         validate={isValidNumericInput}
-        onCommit={(t) => edit((b) => b.setYRaw(t))}
+        onCommit={(t) =>
+          recordOr(
+            "position",
+            t,
+            (eff, n) => ({ ...(eff as PositionKeyValue), y: n }),
+            (b) => b.setYRaw(t),
+          )
+        }
       />
       <RawField
         id="prop-w"
         label="Width"
-        value={block.rawDisplay(["size.width", "width", "scale.width"]) ?? "20"}
+        value={
+          effScale
+            ? String(Math.round(effScale.width))
+            : block.rawDisplay(["size.width", "width", "scale.width"]) ?? "20"
+        }
         validate={isValidNumericInput}
-        onCommit={(t) => edit((b) => b.setWidthRaw(t))}
+        onCommit={(t) =>
+          recordOr(
+            "scale",
+            t,
+            (eff, n) => ({ ...(eff as ScaleKeyValue), width: n }),
+            (b) => b.setWidthRaw(t),
+          )
+        }
       />
       <RawField
         id="prop-h"
         label="Height"
-        value={block.rawDisplay(["size.height", "height", "scale.height"]) ?? "20"}
+        value={
+          effScale
+            ? String(Math.round(effScale.height))
+            : block.rawDisplay(["size.height", "height", "scale.height"]) ?? "20"
+        }
         validate={isValidNumericInput}
-        onCommit={(t) => edit((b) => b.setHeightRaw(t))}
+        onCommit={(t) =>
+          recordOr(
+            "scale",
+            t,
+            (eff, n) => ({ ...(eff as ScaleKeyValue), height: n }),
+            (b) => b.setHeightRaw(t),
+          )
+        }
       />
       <RawField
         id="prop-layer"
@@ -174,14 +258,18 @@ export function PropertiesPanel() {
       <RawField
         id="prop-rotation"
         label="Rotation"
-        value={block.rawDisplay(["rotation", "rotate"]) ?? "0"}
+        value={
+          effRot !== undefined
+            ? String(Math.round(effRot))
+            : block.rawDisplay(["rotation", "rotate"]) ?? "0"
+        }
         validate={isValidNumericInput}
-        onCommit={(t) => edit((b) => b.setRotationRaw(t))}
+        onCommit={(t) => recordOr("rotation", t, (_eff, n) => n, (b) => b.setRotationRaw(t))}
       />
       <RawField
         id="prop-opacity"
         label="Opacity (0-100)"
-        value={String(fileOpacityToUi(block.opacity()))}
+        value={String(fileOpacityToUi(effOpacity ?? block.opacity()))}
         validate={(t) => {
           const n = Number(t.trim());
           return t.trim() !== "" && Number.isFinite(n) && n >= 0 && n <= 100;
@@ -189,7 +277,14 @@ export function PropertiesPanel() {
         invalidHint="Enter a number between 0 and 100 (file stores 0-255)."
         onCommit={(t) => {
           const n = Number(t.trim());
-          if (Number.isFinite(n)) edit((b) => b.setOpacity(uiOpacityToFile(n)));
+          if (!Number.isFinite(n)) return;
+          if (recording) {
+            store.beginEdit();
+            recordKeyframeEdit(block, "opacity", recordTick, uiOpacityToFile(n));
+            store.commitEdit();
+          } else {
+            edit((b) => b.setOpacity(uiOpacityToFile(n)));
+          }
         }}
       />
       <div>
